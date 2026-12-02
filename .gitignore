@@ -1,2 +1,9 @@
 node_modules/
 .acde/
+
+# Upstream Novu source checkout (reproduced via patches/ during migration)
+upstream/
+
+# Local OS / editor artifacts
+.DS_Store
+*.log
