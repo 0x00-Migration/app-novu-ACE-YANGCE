@@ -1,22 +1,233 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta name="color-scheme" content="light dark" />
-    <title>My App</title>
-    <style>
-      :root { color-scheme: light dark }
-      body { margin: 0; padding: 32px; font: 15px/1.5 system-ui, sans-serif; color: #1f1d26; background: #f6f5fa }
-      h1 { margin: 0 0 8px; font-size: 22px }
-      @media (prefers-color-scheme: dark) {
-        body { color: #e8e6f0; background: #1f1d26 }
-      }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <title>Novu — Dopame OS 基础设施引导与健康状态</title>
+    <link rel="stylesheet" href="./src/styles.css" />
   </head>
   <body>
-    <h1>My App</h1>
-    <p data-i18n="intro"></p>
-    <p id="status"></p>
+    <div class="app-shell">
+      <header class="topbar" role="banner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">N</span>
+          <div>
+            <h1>Novu Community Edition</h1>
+            <p class="subtitle">Dopame OS 通知基础设施 · 依赖配置与运行状态</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <span id="overall-badge" class="status-pill status-loading" role="status" aria-live="polite">
+            正在检测基础设施...
+          </span>
+          <button
+            id="btn-refresh"
+            type="button"
+            class="btn btn-secondary"
+            aria-label="重新检测 MongoDB 与内置 Redis 连接状态"
+          >
+            刷新状态
+          </button>
+        </div>
+      </header>
+
+      <main class="main-grid" role="main">
+        <!-- Prominent Banner for Disconnected / Connected State -->
+        <section id="hero-banner" class="banner banner-loading" aria-live="polite" aria-labelledby="hero-title">
+          <div class="banner-header">
+            <h2 id="hero-title">正在初始化依赖探测...</h2>
+            <span id="hero-tag" class="banner-tag">检测中</span>
+          </div>
+          <p id="hero-desc" class="banner-desc">
+            正在探测外置 MongoDB（优先 /tmp/mongodb-27017.sock，其次 mongodb://127.0.0.1:27017/novu-db）并验证随包内置 Redis 服务状态。
+          </p>
+          <div id="hero-meta" class="meta-row" aria-label="关键连接详情"></div>
+        </section>
+
+        <!-- Two-Column Status Cards -->
+        <div class="cards-row">
+          <!-- MongoDB Card -->
+          <section class="card" aria-labelledby="mongo-card-title">
+            <div class="card-head">
+              <div>
+                <h2 id="mongo-card-title">外置 MongoDB 数据库</h2>
+                <p class="card-sub">按竞赛规范不随包打包 MongoDB，支持 AF_UNIX Socket 与 TCP 连接</p>
+              </div>
+              <span id="mongo-badge" class="status-pill status-loading">检测中</span>
+            </div>
+
+            <dl class="kv-list" aria-label="MongoDB 连接属性">
+              <div class="kv-item">
+                <dt>当前连接地址</dt>
+                <dd><code id="mongo-uri-display">—</code></dd>
+              </div>
+              <div class="kv-item">
+                <dt>配置来源</dt>
+                <dd id="mongo-source-display">—</dd>
+              </div>
+              <div class="kv-item">
+                <dt>服务版本 / 延迟</dt>
+                <dd id="mongo-version-display">—</dd>
+              </div>
+              <div class="kv-item">
+                <dt>配置文件路径</dt>
+                <dd><code id="config-path-display">—</code></dd>
+              </div>
+            </dl>
+
+            <div id="mongo-error-box" class="error-box hidden" role="alert">
+              <strong>连接错误详情：</strong>
+              <span id="mongo-error-text"></span>
+            </div>
+
+            <form id="mongo-form" class="mongo-form" aria-label="配置外置 MongoDB 连接">
+              <div class="form-group">
+                <label for="mongo-url-input">MongoDB 连接地址（MONGO_URL）</label>
+                <input
+                  id="mongo-url-input"
+                  name="mongoUrl"
+                  type="text"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="mongodb://127.0.0.1:27017/novu-db"
+                  aria-describedby="mongo-url-help"
+                  required
+                />
+                <p id="mongo-url-help" class="field-help">
+                  支持标准 <code>mongodb://host:port/novu-db</code> 或本地 Unix Socket 路径 <code>/tmp/mongodb-27017.sock</code>。
+                </p>
+              </div>
+
+              <div class="preset-row" aria-label="常用 MongoDB 地址快捷填充">
+                <span class="preset-label">快捷填充：</span>
+                <button
+                  type="button"
+                  class="btn btn-chip"
+                  data-preset="mongodb://127.0.0.1:27017/novu-db"
+                  aria-label="填充默认 TCP 地址 mongodb://127.0.0.1:27017/novu-db"
+                >
+                  默认 TCP (127.0.0.1:27017)
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-chip"
+                  data-preset="/tmp/mongodb-27017.sock"
+                  aria-label="填充 Unix Socket 地址 /tmp/mongodb-27017.sock"
+                >
+                  Unix Socket (/tmp/mongodb-27017.sock)
+                </button>
+              </div>
+
+              <div class="button-row">
+                <button
+                  id="btn-test-mongo"
+                  type="button"
+                  class="btn btn-secondary"
+                  aria-label="测试输入的 MongoDB 连接地址"
+                >
+                  测试连接
+                </button>
+                <button
+                  id="btn-save-mongo"
+                  type="submit"
+                  class="btn btn-primary"
+                  aria-label="保存 MongoDB 地址到配置文件并连接"
+                >
+                  保存并连接
+                </button>
+              </div>
+
+              <output id="test-feedback" class="feedback hidden" role="status" aria-live="polite"></output>
+            </form>
+          </section>
+
+          <!-- Embedded Redis + Readiness Card -->
+          <section class="card" aria-labelledby="redis-card-title">
+            <div class="card-head">
+              <div>
+                <h2 id="redis-card-title">随包内置 Redis 缓存与队列</h2>
+                <p class="card-sub">动态空闲端口（仅绑定 127.0.0.1），数据持久化至 $ACDE_APP_DATA/redis</p>
+              </div>
+              <span id="redis-badge" class="status-pill status-loading">启动中</span>
+            </div>
+
+            <dl class="kv-list" aria-label="内置 Redis 运行属性">
+              <div class="kv-item">
+                <dt>监听地址与动态端口</dt>
+                <dd><code id="redis-addr-display">—</code></dd>
+              </div>
+              <div class="kv-item">
+                <dt>进程 PID / PING 延迟</dt>
+                <dd id="redis-pid-display">—</dd>
+              </div>
+              <div class="kv-item">
+                <dt>数据持久化目录</dt>
+                <dd><code id="redis-datadir-display">—</code></dd>
+              </div>
+              <div class="kv-item">
+                <dt>运行后端 / 数据根目录</dt>
+                <dd><code id="runtime-display">—</code></dd>
+              </div>
+            </dl>
+
+            <div class="readiness-box" aria-labelledby="readiness-title">
+              <h3 id="readiness-title">Novu 核心服务拉起前置检查</h3>
+              <ul class="check-list" id="readiness-list">
+                <li id="chk-bcrypt" class="check-item check-ok">
+                  <span class="check-dot" aria-hidden="true">✓</span>
+                  <span>纯 JS 密码哈希（<code>bcryptjs</code> 替代原生 V8 <code>bcrypt</code>）— 已就绪</span>
+                </li>
+                <li id="chk-redis" class="check-item check-pending">
+                  <span class="check-dot" aria-hidden="true">…</span>
+                  <span>随包内置 Redis（动态端口 + 2 秒优雅退出）— 检测中</span>
+                </li>
+                <li id="chk-mongo" class="check-item check-pending">
+                  <span class="check-dot" aria-hidden="true">…</span>
+                  <span>外置 MongoDB 连接与配置落盘 — 检测中</span>
+                </li>
+                <li id="chk-novu" class="check-item check-pending">
+                  <span class="check-dot" aria-hidden="true">…</span>
+                  <span>Novu API / Worker / WS / Dashboard 网关准备状态 — 等待中</span>
+                </li>
+              </ul>
+            </div>
+          </section>
+        </div>
+
+        <!-- MongoDB Installation Guide (prominent when disconnected, collapsible when connected) -->
+        <section id="install-guide-section" class="card guide-card" aria-labelledby="guide-title">
+          <div class="card-head">
+            <div>
+              <h2 id="guide-title">外置 MongoDB 8.0 快速安装与启动指引</h2>
+              <p class="card-sub">在宿主机启动 MongoDB 后，在上方填入地址点击「测试连接」或「保存并连接」即可就绪</p>
+            </div>
+          </div>
+          <div class="guide-grid">
+            <article class="guide-item">
+              <h3>Ubuntu 24.04 / Debian（Dopame OS 推荐）</h3>
+              <pre><code>sudo apt-get update && sudo apt-get install -y mongodb-org
+sudo systemctl enable --now mongod
+# 默认监听 127.0.0.1:27017 与 /tmp/mongodb-27017.sock</code></pre>
+            </article>
+            <article class="guide-item">
+              <h3>Docker 一键启动（开发与测试）</h3>
+              <pre><code>docker run -d --name novu-mongo \
+  -p 127.0.0.1:27017:27017 \
+  -v novu-mongo-data:/data/db mongo:8</code></pre>
+            </article>
+            <article class="guide-item">
+              <h3>连接地址说明</h3>
+              <pre><code># 默认 TCP 地址：
+mongodb://127.0.0.1:27017/novu-db
+# 若启用账号密码：
+mongodb://user:pass@127.0.0.1:27017/novu-db?authSource=admin</code></pre>
+            </article>
+          </div>
+        </section>
+      </main>
+    </div>
+
     <script type="module" src="./src/main.js"></script>
   </body>
 </html>

@@ -1,41 +1,32 @@
-# Novu Upstream Patches (Phase 0)
+# Novu Upstream Patches
 
 Upstream base: `novuhq/novu` `v3.21.0` (`236317c4a479f270449ff77b3b20b1b283f5e624`).
 
-## `0001-phase0-strip-enterprise-and-community-build.patch`
-
-Reproducible steps from a clean `v3.21.0` export (without `.git`):
-
-1. **Remove enterprise tree**:
-   ```sh
-   rm -rf upstream/enterprise
-   ```
-2. **Apply patch**:
-   ```sh
-   patch -d upstream -p1 < patches/0001-phase0-strip-enterprise-and-community-build.patch
-   ```
-
-### What the patch changes and why
-
-- **`pnpm-workspace.yaml`**:
-  - Removed the 4 `enterprise/*` workspace entries (`enterprise/packages/*`, `enterprise/workers/step-resolver`, `enterprise/workers/thalamus-observer`, `enterprise/workers/socket`).
-  - Added override `'@types/react': 19.2.8` because after removing `enterprise/*`, pnpm's tie-breaker hoisted `@types/react@18.3.18` (from `libs/internal-sdk`) into `node_modules/.pnpm/node_modules/@types/react`, breaking TypeScript builds of `@novu/chat-adapter-email` and `@novu/maily-core` (`ReactNode` `bigint` incompatibility).
-- **`package.json`**:
-  - Removed `"enterprise/packages/*"` and `"enterprise/packages/*/*"` from `workspaces.packages`.
-  - Changed `"prepare": "husky install"` to `"prepare": "test -d .git && husky install || true"` because `upstream/` is embedded inside the parent repo without its own `.git` directory.
-- **`apps/api/package.json`**, **`apps/worker/package.json`**, **`apps/dashboard/package.json`**, **`libs/application-generic/package.json`**:
-  - Removed `@novu/ee-*` `"workspace:*"` references (`optionalDependencies` / `devDependencies`), which otherwise fail fresh pnpm resolution with `ERR_PNPM_WORKSPACE_PKG_NOT_FOUND` once `enterprise/` is removed.
-- **`packages/react/src/components/subscription/Subscription.tsx`** & **`packages/react/src/hooks/useWebChat.ts`**:
-  - Added explicit `undefined` initial values for two `useRef` calls and narrowed `React.isValidElement<Record<string, unknown>>(child)` so `@novu/react` compiles cleanly under unified `@types/react@19.2.8` with zero runtime behavior changes.
-
-## Recommended community build commands (Node `22.23.5` + pnpm `11.28.2`)
+## Apply order from a clean `v3.21.0` export (without `.git`)
 
 ```sh
-cd upstream
-pnpm install --no-frozen-lockfile --filter @novu/api-service... --filter @novu/worker... --filter @novu/ws... --filter @novu/dashboard... --filter root
-pnpm --filter @novu/api-service^... --filter @novu/worker^... --filter @novu/ws^... --filter @novu/dashboard^... --if-present run build
-(cd apps/api && pnpm run build:metadata && pnpm exec rimraf dist && pnpm exec nest build)
-pnpm --filter @novu/worker run build
-pnpm --filter @novu/ws run build
-VITE_SELF_HOSTED=true VITE_NOVU_ENTERPRISE=false pnpm --filter @novu/dashboard run build
+rm -rf upstream/enterprise
+patch -d upstream -p1 < patches/0001-phase0-strip-enterprise-and-community-build.patch
+patch -d upstream -p1 < patches/0002-phase1-replace-bcrypt-with-bcryptjs.patch
 ```
+
+---
+
+## `0001-phase0-strip-enterprise-and-community-build.patch`
+
+- **`pnpm-workspace.yaml`**: Removed the 4 `enterprise/*` workspace entries; added `'@types/react': 19.2.8` override so removing `enterprise/*` does not cause pnpm to hoist `@types/react@18.3.18` and break `@novu/chat-adapter-email` / `@novu/maily-core`.
+- **`package.json`**: Removed `enterprise/packages/*` from `workspaces.packages`; guarded `prepare` (`test -d .git && husky install || true`).
+- **`apps/api/package.json`**, **`apps/worker/package.json`**, **`apps/dashboard/package.json`**, **`libs/application-generic/package.json`**: Removed `@novu/ee-*` `"workspace:*"` references.
+- **`packages/react/src/components/subscription/Subscription.tsx`** & **`packages/react/src/hooks/useWebChat.ts`**: 3-line React 19 type compatibility fix (`useRef` initial `undefined` and `React.isValidElement<Record<string, unknown>>`).
+
+## `0002-phase1-replace-bcrypt-with-bcryptjs.patch`
+
+Replaces native V8 addon `bcrypt` (blocked by Bun / `acdev`) with pure-JS `bcryptjs` (`^2.4.3`) across all runtime and transitive production dependencies:
+
+- **`apps/api/package.json`**: `bcrypt` / `@types/bcrypt` → `bcryptjs` / `@types/bcryptjs`.
+- **4 auth usecases** in `apps/api/src/app/auth/usecases/`:
+  - `register/user-register.usecase.ts`
+  - `login/login.usecase.ts`
+  - `password-reset/password-reset.usecase.ts`
+  - `update-password/update-password.usecase.ts`
+- **`libs/testing/package.json`** & **`libs/testing/src/user.service.ts`**: `@novu/testing` is listed in `dependencies` (not `devDependencies`) of `apps/api`, `apps/worker`, `apps/ws`, and `libs/application-generic`; replacing `bcrypt` → `bcryptjs` here eliminates the last transitive `bcrypt_lib.node` from `pnpm deploy --legacy --prod`.
