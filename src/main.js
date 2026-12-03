@@ -11,6 +11,7 @@ const isExplicitSetupRoute = window.location.pathname.startsWith('/_setup');
 const els = {
   overallBadge: document.getElementById('overall-badge'),
   btnOpenDashboard: document.getElementById('btn-open-dashboard'),
+  btnOpenPlayground: document.getElementById('btn-open-playground'),
   btnRefresh: document.getElementById('btn-refresh'),
   btnRestartNovu: document.getElementById('btn-restart-novu'),
   heroBanner: document.getElementById('hero-banner'),
@@ -135,6 +136,9 @@ function renderStatus(data) {
 
   // Top overall badge & buttons
   els.btnOpenDashboard.classList.toggle('hidden', !allReady);
+  if (els.btnOpenPlayground) {
+    els.btnOpenPlayground.classList.toggle('hidden', !allReady);
+  }
   els.btnRestartNovu.classList.toggle('hidden', !(mongoOk && redisOk));
 
   if (allReady) {

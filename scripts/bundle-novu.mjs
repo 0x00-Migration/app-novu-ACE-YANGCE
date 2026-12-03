@@ -346,6 +346,9 @@ function main() {
       throw new Error(`Missing dashboard build: ${path.join(dashboardSrc, 'index.html')}`);
     }
     copyDirSync(dashboardSrc, dashboardDst, { skipMaps: true });
+
+    console.log('\n=== Bundling /_playground Inbox Playground -> vendor/novu/dashboard/_playground ===');
+    run(process.execPath, [path.join(SCRIPT_DIR, 'build-playground.mjs')], PROJECT_ROOT);
   }
 
   console.log('\n=== Deduplicating shared .pnpm store & pruning bloat ===');

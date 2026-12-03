@@ -173,7 +173,7 @@ async function buildStatusPayload(refreshMongo = false) {
 
   return {
     app: 'novu',
-    phase: 'phase-2',
+    phase: 'phase-3',
     runtime:
       typeof (globalThis as any).Bun !== 'undefined'
         ? `bun/${(globalThis as any).Bun.version}`
@@ -222,11 +222,13 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
 
 function serveFile(filePath: string, res: ServerResponse): void {
   const ext = path.extname(filePath).toLowerCase();
+  const data = fs.readFileSync(filePath);
   res.writeHead(200, {
     'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+    'Content-Length': String(data.length),
     'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=3600',
   });
-  fs.createReadStream(filePath).pipe(res);
+  res.end(data);
 }
 
 function serveSetupPage(res: ServerResponse): void {
@@ -245,6 +247,77 @@ function serveSetupPage(res: ServerResponse): void {
   });
   res.end(html);
 }
+
+function servePlayground(pathname: string, res: ServerResponse): boolean {
+  const playgroundDir = path.join(orchestrator.getDashboardDir(), '_playground');
+  if (!fs.existsSync(path.join(playgroundDir, 'index.html'))) {
+    return false;
+  }
+
+  let rel = pathname.replace(/^\/_playground\/?/, '');
+  if (!rel) rel = 'index.html';
+  const target = path.resolve(playgroundDir, rel);
+  if (target !== playgroundDir && !target.startsWith(playgroundDir + path.sep)) {
+    return false;
+  }
+  if (!fs.existsSync(target) || fs.statSync(target).isDirectory()) {
+    return false;
+  }
+  serveFile(target, res);
+  return true;
+}
+
+const DASHBOARD_QUICK_NAV_SNIPPET = `
+<style id="dopame-quick-nav-style">
+#dopame-quick-nav {
+  position: fixed;
+  right: 16px;
+  bottom: 14px;
+  z-index: 9999;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 12.5px;
+  line-height: 1.2;
+  backdrop-filter: blur(8px);
+}
+#dopame-quick-nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  color: #f8fafc;
+  text-decoration: none;
+  font-weight: 600;
+  transition: background 0.15s ease;
+}
+#dopame-quick-nav a.dopame-nav-primary {
+  background: #4f46e5;
+  color: #ffffff;
+}
+#dopame-quick-nav a.dopame-nav-primary:hover {
+  background: #4338ca;
+}
+#dopame-quick-nav a.dopame-nav-secondary {
+  background: rgba(255, 255, 255, 0.1);
+}
+#dopame-quick-nav a.dopame-nav-secondary:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+</style>
+<nav id="dopame-quick-nav" role="navigation" aria-label="Dopame OS 快捷导航">
+  <a href="/_playground" class="dopame-nav-primary" aria-label="打开站内信测试台">站内信测试台</a>
+  <a href="/_setup" class="dopame-nav-secondary" aria-label="查看五服务状态与配置">服务状态与配置</a>
+</nav>
+`;
 
 function serveDashboard(req: IncomingMessage, pathname: string, res: ServerResponse): boolean {
   const dashboardDir = orchestrator.getDashboardDir();
@@ -275,9 +348,20 @@ function serveDashboard(req: IncomingMessage, pathname: string, res: ServerRespo
       VITE_WEBSOCKET_HOSTNAME: origin,
     };
     const envScript = `<script>window._env_ = ${JSON.stringify(envObj)};</script>\n<script type="module"`;
-    const injected = rawHtml.includes('<script type="module"')
-      ? rawHtml.replace('<script type="module"', envScript)
-      : rawHtml.replace('</head>', `<script>window._env_ = ${JSON.stringify(envObj)};</script></head>`);
+    // Strip external CDN render-blocking font/preconnect links so Dopame OS desktop WebView paints immediately even offline
+    let injected = rawHtml.replace(
+      /<link\b[^>]*href="https:\/\/(?:fonts\.googleapis\.com|fonts\.gstatic\.com|use\.typekit\.net|prod-novu-app-bucket\.s3\.us-east-1\.amazonaws\.com)[^"]*"[^>]*>/gi,
+      ''
+    );
+    injected = injected.includes('<script type="module"')
+      ? injected.replace('<script type="module"', envScript)
+      : injected.replace('</head>', `<script>window._env_ = ${JSON.stringify(envObj)};</script></head>`);
+
+    if (injected.includes('</body>')) {
+      injected = injected.replace('</body>', `${DASHBOARD_QUICK_NAV_SNIPPET}</body>`);
+    } else {
+      injected += DASHBOARD_QUICK_NAV_SNIPPET;
+    }
 
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
@@ -438,6 +522,18 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
         serveFile(p, res);
         return;
       }
+    }
+
+    // 2b. Always-reachable Inbox Playground at /_playground
+    if (method === 'GET' && (pathname === '/_playground' || pathname.startsWith('/_playground/'))) {
+      if (servePlayground(pathname, res)) {
+        return;
+      }
+      sendJson(res, 404, {
+        ok: false,
+        error: 'Inbox Playground bundle not found (run node scripts/build-playground.mjs)',
+      });
+      return;
     }
 
     // 3. Same-origin reverse proxy -> @novu/api-service (/v1/*, /v2/*, /openapi*)
