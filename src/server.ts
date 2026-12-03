@@ -319,7 +319,8 @@ const DASHBOARD_QUICK_NAV_SNIPPET = `
   line-height: 1.2;
   backdrop-filter: blur(8px);
 }
-#dopame-quick-nav a {
+#dopame-quick-nav a,
+#dopame-quick-nav button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -328,6 +329,10 @@ const DASHBOARD_QUICK_NAV_SNIPPET = `
   color: #f8fafc;
   text-decoration: none;
   font-weight: 600;
+  font-size: 12.5px;
+  font-family: inherit;
+  border: none;
+  cursor: pointer;
   transition: background 0.15s ease;
 }
 #dopame-quick-nav a.dopame-nav-primary {
@@ -343,17 +348,90 @@ const DASHBOARD_QUICK_NAV_SNIPPET = `
 #dopame-quick-nav a.dopame-nav-secondary:hover {
   background: rgba(255, 255, 255, 0.2);
 }
+#dopame-quick-nav button.dopame-nav-lang {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  padding: 4px 9px;
+  font-size: 11.5px;
+}
+#dopame-quick-nav button.dopame-nav-lang:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+#dopame-quick-nav .dopame-lang-opt {
+  opacity: 0.6;
+}
+#dopame-quick-nav .dopame-lang-opt.is-active {
+  opacity: 1;
+  color: #ffffff;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 </style>
 <nav id="dopame-quick-nav" role="navigation" aria-label="Dopame OS 快捷导航">
-  <a href="/_playground" class="dopame-nav-primary" aria-label="打开站内信测试台">站内信测试台</a>
-  <a href="/_setup" class="dopame-nav-secondary" aria-label="查看五服务状态与配置">服务状态与配置</a>
+  <a id="dopame-nav-playground" href="/_playground" class="dopame-nav-primary" aria-label="打开站内信测试台">站内信测试台</a>
+  <a id="dopame-nav-setup" href="/_setup" class="dopame-nav-secondary" aria-label="查看五服务状态与配置">服务状态与配置</a>
+  <button id="dopame-lang-toggle" type="button" class="dopame-nav-lang" aria-label="切换界面语言至 English（当前：中文）">
+    <span class="dopame-lang-opt is-active" data-lang-opt="zh">中文</span>
+    <span aria-hidden="true">/</span>
+    <span class="dopame-lang-opt" data-lang-opt="en">EN</span>
+  </button>
 </nav>
 <script id="dopame-a11y-enhancer">
 (function () {
+  var LANG_KEY = 'dopame_novu_lang';
+  function normalizeLang(v) {
+    return String(v || '').toLowerCase().startsWith('en') ? 'en' : 'zh';
+  }
+  function resolveLang() {
+    try {
+      var params = new URLSearchParams(window.location.search);
+      var q = params.get('lang');
+      if (q === 'en' || q === 'zh') {
+        window.localStorage.setItem(LANG_KEY, q);
+        return q;
+      }
+      var saved = window.localStorage.getItem(LANG_KEY);
+      if (saved === 'en' || saved === 'zh') return saved;
+    } catch (e) {}
+    return 'zh';
+  }
+  var currentLang = resolveLang();
+  function applyQuickNavLang(lang) {
+    currentLang = normalizeLang(lang);
+    var nav = document.getElementById('dopame-quick-nav');
+    var pgLink = document.getElementById('dopame-nav-playground');
+    var setupLink = document.getElementById('dopame-nav-setup');
+    var langBtn = document.getElementById('dopame-lang-toggle');
+    if (nav) {
+      nav.setAttribute('aria-label', currentLang === 'en' ? 'Dopame OS Quick Navigation' : 'Dopame OS 快捷导航');
+    }
+    if (pgLink) {
+      pgLink.textContent = currentLang === 'en' ? 'Inbox Playground' : '站内信测试台';
+      pgLink.setAttribute('aria-label', currentLang === 'en' ? 'Open Inbox Playground' : '打开站内信测试台');
+    }
+    if (setupLink) {
+      setupLink.textContent = currentLang === 'en' ? 'Service Health & Setup' : '服务状态与配置';
+      setupLink.setAttribute('aria-label', currentLang === 'en' ? 'Open Service Health & Setup' : '查看五服务状态与配置');
+    }
+    if (langBtn) {
+      langBtn.setAttribute(
+        'aria-label',
+        currentLang === 'en'
+          ? 'Switch interface language to Chinese (Current: English)'
+          : '切换界面语言至 English（当前：中文）'
+      );
+      langBtn.setAttribute('data-lang', currentLang);
+      var opts = langBtn.querySelectorAll('[data-lang-opt]');
+      for (var j = 0; j < opts.length; j++) {
+        var opt = opts[j];
+        opt.classList.toggle('is-active', opt.getAttribute('data-lang-opt') === currentLang);
+      }
+    }
+  }
   function enhanceA11y() {
     var addBtn = document.querySelector('[data-testid="add-step-menu-button"]');
     if (addBtn && !addBtn.getAttribute('aria-label')) {
-      addBtn.setAttribute('aria-label', '添加工作流步骤 (Add workflow step)');
+      addBtn.setAttribute('aria-label', currentLang === 'en' ? 'Add workflow step' : '添加工作流步骤 (Add workflow step)');
     }
     var buttons = document.querySelectorAll('button');
     for (var i = 0; i < buttons.length; i++) {
@@ -362,11 +440,11 @@ const DASHBOARD_QUICK_NAV_SNIPPET = `
       if ((b.textContent || '').trim()) continue;
       var img = b.querySelector('img[alt]');
       if (img && img.getAttribute('alt')) {
-        b.setAttribute('aria-label', '用户菜单: ' + img.getAttribute('alt'));
+        b.setAttribute('aria-label', (currentLang === 'en' ? 'User menu: ' : '用户菜单: ') + img.getAttribute('alt'));
         continue;
       }
       if (b.querySelector('[data-testid="add-step-menu-button"]')) {
-        b.setAttribute('aria-label', '添加工作流步骤');
+        b.setAttribute('aria-label', currentLang === 'en' ? 'Add workflow step' : '添加工作流步骤');
         continue;
       }
       var title = b.getAttribute('title');
@@ -375,10 +453,30 @@ const DASHBOARD_QUICK_NAV_SNIPPET = `
       }
     }
   }
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', enhanceA11y, { once: true });
-  } else {
+  function initQuickNav() {
+    applyQuickNavLang(currentLang);
     enhanceA11y();
+    var langBtn = document.getElementById('dopame-lang-toggle');
+    if (langBtn && !langBtn.getAttribute('data-bound')) {
+      langBtn.setAttribute('data-bound', '1');
+      langBtn.addEventListener('click', function () {
+        var next = currentLang === 'en' ? 'zh' : 'en';
+        try {
+          window.localStorage.setItem(LANG_KEY, next);
+        } catch (e) {}
+        applyQuickNavLang(next);
+      });
+    }
+    window.addEventListener('storage', function (ev) {
+      if (ev.key === LANG_KEY && (ev.newValue === 'en' || ev.newValue === 'zh')) {
+        applyQuickNavLang(ev.newValue);
+      }
+    });
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initQuickNav, { once: true });
+  } else {
+    initQuickNav();
   }
   var mo = new MutationObserver(enhanceA11y);
   mo.observe(document.documentElement, { childList: true, subtree: true });

@@ -639,3 +639,32 @@ code, pre {
   white-space: pre-wrap;
   word-break: break-all;
 }
+
+.lang-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: var(--text-muted);
+  font: 600 12px/1.2 inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.lang-toggle-btn:hover {
+  background: #eef2ff;
+  border-color: #a5b4fc;
+}
+
+.lang-toggle-btn .lang-opt {
+  opacity: 0.55;
+}
+
+.lang-toggle-btn .lang-opt.is-active {
+  opacity: 1;
+  color: var(--accent);
+}

@@ -10,78 +10,23 @@ import {
   useNovu,
   usePreferences,
 } from '@novu/react';
+import {
+  DEFAULT_BODY,
+  DEFAULT_SUBJECT,
+  DEFAULT_SUBSCRIBER_ID,
+  getPresetSubscribers,
+  getPresetWorkflowTemplates,
+  LANG_STORAGE_KEY,
+  PLAYGROUND_I18N,
+  resolveInitialPlaygroundLang,
+  type PlaygroundLang,
+  type SubscriberRole,
+  type WorkflowTemplateDef,
+} from './i18n';
 
 const JWT_STORAGE_KEY = 'self-hosted-jwt';
 const CUSTOM_SUBS_STORAGE_KEY = 'dopame-novu-custom-subscribers';
 const LATENCY_STORAGE_KEY = 'dopame-novu-latency-samples';
-const DEFAULT_SUBSCRIBER_ID = 'dopame-demo-subscriber';
-
-interface SubscriberRole {
-  id: string;
-  label: string;
-  role: string;
-  isCustom?: boolean;
-}
-
-const PRESET_SUBSCRIBERS: SubscriberRole[] = [
-  { id: 'alice-ops', label: 'Alice · 运维值班', role: 'Ops' },
-  { id: 'bob-pm', label: 'Bob · 产品经理', role: 'PM' },
-  { id: 'carol-dev', label: 'Carol · 研发工程师', role: 'Dev' },
-  { id: DEFAULT_SUBSCRIBER_ID, label: '默认演示订阅者', role: 'Demo' },
-];
-
-interface WorkflowTemplateDef {
-  workflowId: string;
-  name: string;
-  category: string;
-  description: string;
-  subject: string;
-  body: string;
-  samplePayload: Record<string, string>;
-}
-
-const PRESET_WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
-  {
-    workflowId: 'dopame-tpl-maintenance',
-    name: '系统维护公告',
-    category: '运维通知',
-    description: '向全员或运维值班订阅者发布系统维护窗口与影响范围公告。',
-    subject: '【系统维护】{{payload.title}}',
-    body: '维护窗口：{{payload.window}}；影响范围：{{payload.scope}}。请提前保存工作进度。',
-    samplePayload: {
-      title: '数据库例行升级维护',
-      window: '今晚 23:00 - 23:30',
-      scope: '通知中心只读 5 分钟',
-    },
-  },
-  {
-    workflowId: 'dopame-tpl-approval',
-    name: '审批待办提醒',
-    category: '协同办公',
-    description: '新审批单提交后实时推送站内信提醒审批人及时处理。',
-    subject: '【待您审批】{{payload.title}}',
-    body: '申请人 {{payload.requester}} 提交了「{{payload.title}}」（单号 {{payload.ticketId}}），请尽快审批。',
-    samplePayload: {
-      title: '生产环境发布申请',
-      requester: 'Carol',
-      ticketId: 'APR-2026-089',
-    },
-  },
-  {
-    workflowId: 'dopame-tpl-task-status',
-    name: '任务状态变更',
-    category: '项目管理',
-    description: '任务流转至新状态时自动通知负责人与关注成员。',
-    subject: '【任务更新】{{payload.taskName}} → {{payload.status}}',
-    body: '负责人：{{payload.assignee}}；更新备注：{{payload.note}}。',
-    samplePayload: {
-      taskName: 'Novu Dopame OS 阶段 4 验收',
-      status: '已完成',
-      assignee: 'Alice',
-      note: '全部核心功能与加分项自测通过',
-    },
-  },
-];
 
 interface NovuEnvironment {
   _id: string;
@@ -210,6 +155,7 @@ function classifyNotificationOutcome(item: any): {
 }
 
 interface LiveInboxPanelProps {
+  lang: PlaygroundLang;
   applicationIdentifier: string;
   subscriberId: string;
   subscriberLabel: string;
@@ -219,6 +165,7 @@ interface LiveInboxPanelProps {
 }
 
 function LiveInboxInner({
+  lang,
   applicationIdentifier,
   subscriberId,
   subscriberLabel,
@@ -226,6 +173,7 @@ function LiveInboxInner({
   onSocketStatusChange,
   latestArrivalLatencyMs,
 }: LiveInboxPanelProps) {
+  const t = PLAYGROUND_I18N[lang].inbox;
   const novu = useNovu();
   const { counts, refetch: refetchCounts } = useCounts({ filters: [{ read: false }] });
   const { notifications, refetch: refetchNotifications } = useNotifications();
@@ -235,12 +183,15 @@ function LiveInboxInner({
   const [recentBanner, setRecentBanner] = useState<string>('');
   const [togglingWorkflowId, setTogglingWorkflowId] = useState<string | null>(null);
   const inboxMountRef = useRef<HTMLDivElement | null>(null);
+  const langRef = useRef<PlaygroundLang>(lang);
+  langRef.current = lang;
 
   const unreadCount = counts?.[0]?.count ?? 0;
 
-  // Ensure any icon-only buttons rendered by @novu/js/ui inside Inbox have accessible names
+  // Ensure any icon-only buttons rendered by @novu/js/ui inside Inbox have localized accessible names
   useEffect(() => {
     const patchInboxA11y = () => {
+      const tr = PLAYGROUND_I18N[lang].inbox;
       const roots: Array<ParentNode> = [];
       if (inboxMountRef.current) roots.push(inboxMountRef.current);
       const bellWrap = document.getElementById('pg-bell-wrapper');
@@ -249,17 +200,21 @@ function LiveInboxInner({
       const walk = (root: ParentNode) => {
         const btns = root.querySelectorAll('button');
         btns.forEach((b, idx) => {
-          if (!b.getAttribute('aria-label') && !b.getAttribute('aria-labelledby') && !(b.textContent || '').trim()) {
+          const patched = b.getAttribute('data-dopame-a11y') === '1';
+          if (patched || (!b.getAttribute('aria-label') && !b.getAttribute('aria-labelledby') && !(b.textContent || '').trim())) {
             const cls = String(b.className || '');
+            let label: string;
             if (cls.includes('bell') || b.closest('#pg-bell-wrapper')) {
-              b.setAttribute('aria-label', `站内信铃铛（当前未读 ${unreadCount} 条）`);
+              label = tr.bellAria(unreadCount);
             } else if (cls.includes('preferences') || cls.includes('gear') || cls.includes('settings')) {
-              b.setAttribute('aria-label', '打开收件箱偏好设置');
+              label = tr.prefsIconAria;
             } else if (cls.includes('more') || cls.includes('dots')) {
-              b.setAttribute('aria-label', '收件箱更多操作');
+              label = tr.moreIconAria;
             } else {
-              b.setAttribute('aria-label', `收件箱操作按钮 ${idx + 1}`);
+              label = tr.actionIconAria(idx + 1);
             }
+            b.setAttribute('aria-label', label);
+            b.setAttribute('data-dopame-a11y', '1');
           }
         });
         root.querySelectorAll('*').forEach((el) => {
@@ -274,7 +229,7 @@ function LiveInboxInner({
     patchInboxA11y();
     const timer = window.setInterval(patchInboxA11y, 1000);
     return () => window.clearInterval(timer);
-  }, [unreadCount, subscriberId]);
+  }, [lang, unreadCount, subscriberId]);
 
   useEffect(() => {
     setSocketState('connecting');
@@ -299,7 +254,7 @@ function LiveInboxInner({
     const offReceived = novu.on('notifications.notification_received', ({ result }: any) => {
       setSocketState('connected');
       onSocketStatusChange('connected');
-      const subject = result?.subject || result?.body || '新站内信通知';
+      const subject = result?.subject || result?.body || PLAYGROUND_I18N[langRef.current].inbox.newNotifFallback;
       const body = result?.body && result?.subject ? ` — ${result.body}` : '';
       setRecentBanner(`${subject}${body}`);
       onNotificationReceived(result);
@@ -354,9 +309,10 @@ function LiveInboxInner({
     <section className="pg-card" aria-labelledby="inbox-panel-title">
       <div className="pg-card-head">
         <div>
-          <h2 id="inbox-panel-title">实时站内信收件箱（@novu/react &lt;Inbox /&gt;）</h2>
+          <h2 id="inbox-panel-title">{t.title}</h2>
           <p className="pg-card-sub">
-            当前监听订阅者：<strong>{subscriberLabel}</strong> (<code>{subscriberId}</code>) · 同源 WebSocket 实时推送
+            {t.subtitlePrefix}
+            <strong>{subscriberLabel}</strong> (<code>{subscriberId}</code>) {t.subtitleSuffix}
           </p>
         </div>
         <div id="pg-bell-wrapper" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -384,20 +340,20 @@ function LiveInboxInner({
             }`}
           >
             {socketState === 'connected'
-              ? 'Socket.IO 已连通'
+              ? t.wsConnected
               : socketState === 'connecting'
-                ? 'Socket.IO 连接中...'
-                : 'Socket.IO 未连接'}
+                ? t.wsConnecting
+                : t.wsDisconnected}
           </span>
           <span id="pg-unread-count" className="pg-pill pg-pill-info">
-            未读数：{unreadCount}
+            {t.unreadLabel(unreadCount)}
           </span>
           <span id="pg-total-count" className="pg-pill pg-pill-info">
-            收件箱条数：{notifications?.length ?? 0}
+            {t.totalLabel(notifications?.length ?? 0)}
           </span>
           {latestArrivalLatencyMs !== null && (
             <span id="pg-latency-badge" className="pg-pill pg-pill-ok">
-              实时送达：{latestArrivalLatencyMs} ms
+              {t.latencyLabel(latestArrivalLatencyMs)}
             </span>
           )}
         </div>
@@ -405,14 +361,14 @@ function LiveInboxInner({
           id="btn-refresh-inbox"
           type="button"
           className="pg-btn pg-btn-secondary pg-btn-sm"
-          aria-label="同步当前订阅者站内信列表与偏好状态"
+          aria-label={t.syncBtnAria}
           onClick={() => {
             void refetchCounts();
             void refetchNotifications();
             void refetchPreferences();
           }}
         >
-          同步状态
+          {t.syncBtn}
         </button>
       </div>
 
@@ -424,7 +380,8 @@ function LiveInboxInner({
           role="status"
           aria-live="assertive"
         >
-          实时收到新站内信：{recentBanner}
+          {t.realtimeReceivedPrefix}
+          {recentBanner}
         </div>
       )}
 
@@ -432,7 +389,7 @@ function LiveInboxInner({
         ref={inboxMountRef}
         className="pg-inbox-mount"
         id="pg-novu-inbox-container"
-        aria-label={`订阅者 ${subscriberId} 的 Novu 实时站内信收件箱组件`}
+        aria-label={t.inboxContainerAria(subscriberId)}
       >
         <Inbox
           applicationIdentifier={applicationIdentifier}
@@ -446,25 +403,25 @@ function LiveInboxInner({
 
       <div className="pg-semantic-box" aria-labelledby="pg-semantic-title">
         <h3 id="pg-semantic-title">
-          订阅者 <code>{subscriberId}</code> 语义摘要与独立偏好控制
+          {t.semanticTitlePrefix}
+          <code>{subscriberId}</code>
+          {t.semanticTitleSuffix}
         </h3>
         <div id="pg-latest-notification" role="status" aria-live="polite">
-          最近一条通知：
+          {t.latestNotifLabel}
           {latestNotif ? (
             <strong>
-              {latestNotif.subject || '（无标题）'} — {latestNotif.body || ''}
+              {latestNotif.subject || t.untitled} — {latestNotif.body || ''}
             </strong>
           ) : (
-            <span>暂无通知</span>
+            <span>{t.noNotifsYet}</span>
           )}
         </div>
 
         <div style={{ marginTop: '8px' }}>
-          <span>工作流 In-App 偏好（每个订阅者独立存储于 MongoDB，支持即时开关）：</span>
+          <span>{t.prefHeading}</span>
           {workflowPrefs.length === 0 ? (
-            <p style={{ margin: '6px 0 0', color: 'var(--text-muted)', fontSize: '12px' }}>
-              尚无工作流偏好记录（创建激活站内信工作流后自动显示）。
-            </p>
+            <p style={{ margin: '6px 0 0', color: 'var(--text-muted)', fontSize: '12px' }}>{t.prefEmpty}</p>
           ) : (
             <ul className="pg-pref-list" id="pg-pref-list">
               {workflowPrefs.map((pref: any) => {
@@ -482,20 +439,20 @@ function LiveInboxInner({
                         className={`pg-pill ${enabled ? 'pg-pill-ok' : 'pg-pill-warn'}`}
                         data-pref-status={enabled ? 'enabled' : 'disabled'}
                       >
-                        In-App：{enabled ? '已开启' : '已关闭'}
+                        {enabled ? t.prefStatusOn : t.prefStatusOff}
                       </span>
                       <button
                         type="button"
                         className="pg-btn pg-btn-secondary pg-btn-sm"
                         disabled={togglingWorkflowId === wfIdentifier}
-                        aria-label={`切换订阅者 ${subscriberId} 对工作流 ${wf.name} (${wfIdentifier}) 的站内信偏好，当前${enabled ? '已开启' : '已关闭'}`}
+                        aria-label={t.prefToggleAria(subscriberId, wf.name, wfIdentifier, enabled)}
                         onClick={() => void handleTogglePreference(pref)}
                       >
                         {togglingWorkflowId === wfIdentifier
-                          ? '更新中...'
+                          ? t.prefUpdating
                           : enabled
-                            ? '关闭站内信'
-                            : '开启站内信'}
+                            ? t.prefDisable
+                            : t.prefEnable}
                       </button>
                     </div>
                   </li>
@@ -512,6 +469,9 @@ function LiveInboxInner({
 type PlaygroundTab = 'sandbox' | 'templates' | 'analytics';
 
 function PlaygroundApp() {
+  const [lang, setLang] = useState<PlaygroundLang>(() => resolveInitialPlaygroundLang());
+  const i18n = PLAYGROUND_I18N[lang];
+
   const [activeTab, setActiveTab] = useState<PlaygroundTab>('sandbox');
   const [jwt, setJwt] = useState<string | null>(() => getStoredJwt());
   const [loading, setLoading] = useState(true);
@@ -524,7 +484,12 @@ function PlaygroundApp() {
 
   // Feature 1: Multi-subscriber state + Broadcast
   const [customSubscribers, setCustomSubscribers] = useState<SubscriberRole[]>(() => loadCustomSubscribers());
-  const allSubscribers = useMemo(() => [...PRESET_SUBSCRIBERS, ...customSubscribers], [customSubscribers]);
+  const presetSubscribers = useMemo(() => getPresetSubscribers(lang), [lang]);
+  const presetTemplates = useMemo(() => getPresetWorkflowTemplates(lang), [lang]);
+  const allSubscribers = useMemo(
+    () => [...presetSubscribers, ...customSubscribers],
+    [presetSubscribers, customSubscribers]
+  );
   const [newSubId, setNewSubId] = useState('');
   const [newSubLabel, setNewSubLabel] = useState('');
   const [subscriberInput, setSubscriberInput] = useState(DEFAULT_SUBSCRIBER_ID);
@@ -535,8 +500,8 @@ function PlaygroundApp() {
 
   // Trigger panel state
   const [selectedWorkflowId, setSelectedWorkflowId] = useState('');
-  const [subject, setSubject] = useState('Dopame OS 实时站内信测试');
-  const [body, setBody] = useState('这是一条通过 Novu 同源网关与内置 Redis 实时推送的站内信通知。');
+  const [subject, setSubject] = useState(() => DEFAULT_SUBJECT[resolveInitialPlaygroundLang()]);
+  const [body, setBody] = useState(() => DEFAULT_BODY[resolveInitialPlaygroundLang()]);
   const [extraPayload, setExtraPayload] = useState('{}');
   const [triggering, setTriggering] = useState(false);
   const [triggerFeedback, setTriggerFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -561,6 +526,33 @@ function PlaygroundApp() {
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
 
   const lastTriggerTimeRef = useRef<number | null>(null);
+  const langRef = useRef<PlaygroundLang>(lang);
+  langRef.current = lang;
+
+  useEffect(() => {
+    document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+    document.title = PLAYGROUND_I18N[lang].pageTitle;
+    try {
+      window.localStorage.setItem(LANG_STORAGE_KEY, lang);
+    } catch {}
+  }, [lang]);
+
+  useEffect(() => {
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === LANG_STORAGE_KEY && (ev.newValue === 'en' || ev.newValue === 'zh')) {
+        setLang(ev.newValue);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  const handleToggleLang = () => {
+    const next: PlaygroundLang = lang === 'en' ? 'zh' : 'en';
+    setSubject((prev) => (prev === DEFAULT_SUBJECT[lang] ? DEFAULT_SUBJECT[next] : prev));
+    setBody((prev) => (prev === DEFAULT_BODY[lang] ? DEFAULT_BODY[next] : prev));
+    setLang(next);
+  };
 
   const selectedEnv = useMemo(
     () => environments.find((e) => e._id === selectedEnvId) || environments[0] || null,
@@ -573,6 +565,7 @@ function PlaygroundApp() {
   );
 
   const loadWorkspaceData = useCallback(async () => {
+    const tr = PLAYGROUND_I18N[langRef.current].states;
     const token = getStoredJwt();
     setJwt(token);
     if (!token) {
@@ -591,7 +584,7 @@ function PlaygroundApp() {
         return;
       }
       if (!envRes.ok) {
-        throw new Error(`加载环境列表失败 (HTTP ${envRes.status})`);
+        throw new Error(tr.envFetchErr(envRes.status));
       }
       const envJson = await envRes.json();
       const envList: NovuEnvironment[] = Array.isArray(envJson?.data) ? envJson.data : [];
@@ -599,7 +592,7 @@ function PlaygroundApp() {
 
       const devEnv = envList.find((e) => e.name?.toLowerCase() === 'development') || envList[0] || null;
       if (!devEnv) {
-        throw new Error('当前账号尚未初始化 Development 环境');
+        throw new Error(tr.noDevEnv);
       }
       setSelectedEnvId((prev) => prev || devEnv._id);
 
@@ -727,18 +720,19 @@ function PlaygroundApp() {
 
   const handleTrigger = async (e: React.FormEvent) => {
     e.preventDefault();
+    const t = i18n.sandbox;
     if (!selectedWorkflowId) {
-      setTriggerFeedback({ kind: 'err', text: '请先创建或选择一个站内信工作流。' });
+      setTriggerFeedback({ kind: 'err', text: t.errSelectWorkflow });
       return;
     }
     if (!apiKey) {
-      setTriggerFeedback({ kind: 'err', text: '未获取到当前环境的 API Key，请先登录 Dashboard。' });
+      setTriggerFeedback({ kind: 'err', text: t.errNoApiKey });
       return;
     }
 
     const parsedExtra = parseExtraPayloadJson();
     if (parsedExtra === null) {
-      setTriggerFeedback({ kind: 'err', text: '附加 JSON Payload 格式无效（需为 JSON 对象）。' });
+      setTriggerFeedback({ kind: 'err', text: t.errBadJson });
       return;
     }
 
@@ -773,12 +767,12 @@ function PlaygroundApp() {
         triggeredAt,
         triggeredAtText: new Date(triggeredAt).toLocaleTimeString(),
         status: 'ok',
-        message: `已投递队列 (acknowledged=${json?.data?.acknowledged ?? true})`,
+        message: t.queuedMsg(Boolean(json?.data?.acknowledged ?? true)),
       };
       setTriggerHistory((prev) => [entry, ...prev].slice(0, 15));
       setTriggerFeedback({
         kind: 'ok',
-        text: `触发成功！transactionId=${txId}，等待实时推送到达右侧收件箱...`,
+        text: t.triggerOk(txId),
       });
     } catch (err) {
       lastTriggerTimeRef.current = null;
@@ -797,7 +791,7 @@ function PlaygroundApp() {
           ...prev,
         ].slice(0, 15)
       );
-      setTriggerFeedback({ kind: 'err', text: `触发失败：${msg}` });
+      setTriggerFeedback({ kind: 'err', text: t.triggerFail(msg) });
     } finally {
       setTriggering(false);
     }
@@ -805,17 +799,18 @@ function PlaygroundApp() {
 
   // Feature 1: Multi-subscriber batch broadcast with live per-subscriber delivery/filter comparison
   const handleBatchBroadcast = async () => {
+    const t = i18n.sandbox;
     if (!selectedWorkflowId || !apiKey) {
-      setTriggerFeedback({ kind: 'err', text: '请先选择已激活工作流并确认环境已就绪。' });
+      setTriggerFeedback({ kind: 'err', text: t.errBroadcastReady });
       return;
     }
     if (broadcastTargets.length === 0) {
-      setTriggerFeedback({ kind: 'err', text: '请至少勾选 1 个广播目标订阅者。' });
+      setTriggerFeedback({ kind: 'err', text: t.errBroadcastEmpty });
       return;
     }
     const parsedExtra = parseExtraPayloadJson();
     if (parsedExtra === null) {
-      setTriggerFeedback({ kind: 'err', text: '附加 JSON Payload 格式无效（需为 JSON 对象）。' });
+      setTriggerFeedback({ kind: 'err', text: t.errBadJson });
       return;
     }
 
@@ -857,7 +852,7 @@ function PlaygroundApp() {
               transactionId: String(json?.data?.transactionId || ''),
               triggerStatus: 'ok' as const,
               deliveryState: 'pending' as const,
-              detailText: '已入队，等待 Worker 执行...',
+              detailText: t.broadcastQueued,
               triggerLatencyMs: elapsed,
             };
           } catch (err) {
@@ -901,7 +896,7 @@ function PlaygroundApp() {
         const filteredCount = updated.filter((r) => r.deliveryState === 'filtered').length;
         setTriggerFeedback({
           kind: 'ok',
-          text: `批量广播完成：共 ${updated.length} 位订阅者（已送达 ${deliveredCount}，偏好已拦截 ${filteredCount}）。`,
+          text: t.broadcastDone(updated.length, deliveredCount, filteredCount),
         });
       }
     } finally {
@@ -932,7 +927,7 @@ function PlaygroundApp() {
       }));
       setActivityText(JSON.stringify(items, null, 2));
     } catch (err) {
-      setActivityText(`读取活动日志失败: ${err instanceof Error ? err.message : String(err)}`);
+      setActivityText(i18n.sandbox.activityFail(err instanceof Error ? err.message : String(err)));
     }
   };
 
@@ -945,8 +940,9 @@ function PlaygroundApp() {
     body: string;
     active?: boolean;
   }): Promise<'created' | 'updated'> => {
+    const tr = PLAYGROUND_I18N[langRef.current].templates;
     if (!jwt || !selectedEnv?._id) {
-      throw new Error('未检测到有效登录会话或 Development 环境');
+      throw new Error(tr.errNoSession);
     }
     const headers = {
       'Content-Type': 'application/json',
@@ -1005,17 +1001,18 @@ function PlaygroundApp() {
         return 'updated';
       }
       const errJson = await updateRes.json().catch(() => ({}));
-      throw new Error(errJson?.message || `更新工作流失败 (HTTP ${updateRes.status})`);
+      throw new Error(errJson?.message || tr.errUpdateWf(updateRes.status));
     }
     const errJson = await createRes.json().catch(() => ({}));
     throw new Error(
       Array.isArray(errJson?.message)
         ? errJson.message.join('; ')
-        : errJson?.message || `创建工作流失败 (HTTP ${createRes.status})`
+        : errJson?.message || tr.errCreateWf(createRes.status)
     );
   };
 
   const handleCreateTemplate = async (tpl: WorkflowTemplateDef) => {
+    const t = i18n.templates;
     setCreatingTemplateId(tpl.workflowId);
     setTemplateFeedback(null);
     try {
@@ -1031,12 +1028,12 @@ function PlaygroundApp() {
       setSelectedWorkflowId(tpl.workflowId);
       setTemplateFeedback({
         kind: 'ok',
-        text: `模板「${tpl.name}」(${tpl.workflowId}) 已${action === 'created' ? '一键创建并激活' : '更新同步'}！可直接前往沙盒触发测试。`,
+        text: t.templateSuccess(tpl.name, tpl.workflowId, action),
       });
     } catch (err) {
       setTemplateFeedback({
         kind: 'err',
-        text: `模板创建失败：${err instanceof Error ? err.message : String(err)}`,
+        text: t.templateFail(err instanceof Error ? err.message : String(err)),
       });
     } finally {
       setCreatingTemplateId(null);
@@ -1050,6 +1047,7 @@ function PlaygroundApp() {
   };
 
   const handleExportWorkflowsJson = async () => {
+    const t = i18n.templates;
     if (!jwt || !selectedEnv?._id) return;
     setIoFeedback(null);
     try {
@@ -1089,12 +1087,12 @@ function PlaygroundApp() {
       setExportJsonText(text);
       setIoFeedback({
         kind: 'ok',
-        text: `已导出 ${bundle.workflows.length} 个工作流定义（schema: dopame-novu-workflows/v1）。`,
+        text: t.exportOk(bundle.workflows.length),
       });
     } catch (err) {
       setIoFeedback({
         kind: 'err',
-        text: `导出失败：${err instanceof Error ? err.message : String(err)}`,
+        text: t.exportFail(err instanceof Error ? err.message : String(err)),
       });
     }
   };
@@ -1111,10 +1109,11 @@ function PlaygroundApp() {
   };
 
   const handleImportWorkflowsJson = async () => {
+    const t = i18n.templates;
     setIoFeedback(null);
     const raw = importJsonText.trim();
     if (!raw) {
-      setIoFeedback({ kind: 'err', text: '请先粘贴或选择工作流 JSON 内容。' });
+      setIoFeedback({ kind: 'err', text: t.errImportEmpty });
       return;
     }
 
@@ -1122,7 +1121,7 @@ function PlaygroundApp() {
     try {
       parsed = JSON.parse(raw);
     } catch {
-      setIoFeedback({ kind: 'err', text: 'JSON 语法无效，请检查格式。' });
+      setIoFeedback({ kind: 'err', text: t.errImportSyntax });
       return;
     }
 
@@ -1132,7 +1131,7 @@ function PlaygroundApp() {
         ? parsed.workflows
         : [];
     if (list.length === 0) {
-      setIoFeedback({ kind: 'err', text: '未检测到有效的 workflows 数组（请提供非空工作流列表）。' });
+      setIoFeedback({ kind: 'err', text: t.errImportNoArray });
       return;
     }
 
@@ -1148,7 +1147,7 @@ function PlaygroundApp() {
         const subj = String(item?.inApp?.subject ?? item?.subject ?? '{{payload.subject}}').trim();
         const bdy = String(item?.inApp?.body ?? item?.body ?? '{{payload.body}}').trim();
         if (!wfId || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(wfId) || !name) {
-          errors.push(`跳过无效条目 (${wfId || '缺少 workflowId'})`);
+          errors.push(t.errSkipInvalid(wfId));
           continue;
         }
         try {
@@ -1169,7 +1168,7 @@ function PlaygroundApp() {
       await loadWorkspaceData();
       setIoFeedback({
         kind: errors.length > 0 && created + updated === 0 ? 'err' : 'ok',
-        text: `导入完成：新建 ${created} 个，更新 ${updated} 个，失败 ${errors.length} 个${errors.length ? `（${errors.join('；')}）` : ''}。`,
+        text: t.importDone(created, updated, errors.length, errors),
       });
     } finally {
       setImporting(false);
@@ -1179,6 +1178,7 @@ function PlaygroundApp() {
   // Feature 4: Load Delivery & Preference-Filter Analytics
   const loadAnalytics = useCallback(async () => {
     if (!apiKey) return;
+    const tr = PLAYGROUND_I18N[langRef.current].analytics;
     setAnalyticsLoading(true);
     setAnalyticsError(null);
     try {
@@ -1187,7 +1187,7 @@ function PlaygroundApp() {
         cache: 'no-store',
       });
       if (!res.ok) {
-        throw new Error(`加载通知执行记录失败 (HTTP ${res.status})`);
+        throw new Error(tr.loadErr(res.status));
       }
       const json = await res.json();
       const raw: any[] = Array.isArray(json?.data) ? json.data : [];
@@ -1196,7 +1196,7 @@ function PlaygroundApp() {
         return {
           id: String(item._id || item.id || item.transactionId || Math.random()),
           transactionId: String(item.transactionId || '—'),
-          workflowName: String(item.template?.name || '未命名工作流'),
+          workflowName: String(item.template?.name || tr.unnamedWf),
           workflowId: String(item.template?.triggers?.[0]?.identifier || item.template?._id || '—'),
           subscriberId: String(item.subscriber?.subscriberId || item.to?.subscriberId || '—'),
           createdAt: String(item.createdAt || ''),
@@ -1267,19 +1267,21 @@ function PlaygroundApp() {
     return analyticsItems.filter((i) => i.outcome === analyticsFilter);
   }, [analyticsItems, analyticsFilter]);
 
+  const ts = i18n.sandbox;
+  const tt = i18n.templates;
+  const ta = i18n.analytics;
+
   return (
     <div className="pg-shell">
       <header className="pg-topbar" role="banner">
         <div className="pg-brand">
           <span className="pg-mark" aria-hidden="true">N</span>
           <div>
-            <h1>Novu 站内信测试台（Inbox Playground）</h1>
-            <p className="pg-subtitle">
-              多订阅者实时沙盒 · 预设模板库与 JSON 导入导出 · 投递与偏好拦截统计分析
-            </p>
+            <h1>{i18n.topbar.title}</h1>
+            <p className="pg-subtitle">{i18n.topbar.subtitle}</p>
           </div>
         </div>
-        <nav className="pg-nav-actions" aria-label="测试台全局导航">
+        <nav className="pg-nav-actions" aria-label={i18n.topbar.navAria}>
           <span
             className={`pg-pill ${
               socketStatus === 'connected'
@@ -1291,47 +1293,59 @@ function PlaygroundApp() {
             role="status"
             aria-live="polite"
           >
-            {socketStatus === 'connected' ? '实时通道就绪' : '通道检测中'}
+            {socketStatus === 'connected' ? i18n.topbar.channelReady : i18n.topbar.channelChecking}
           </span>
-          <a href="/" className="pg-btn pg-btn-secondary" aria-label="返回 Novu 主控制台">
-            返回 Novu 控制台
+          <a href="/" className="pg-btn pg-btn-secondary" aria-label={i18n.topbar.backDashboardAria}>
+            {i18n.topbar.backDashboard}
           </a>
-          <a href="/_setup" className="pg-btn pg-btn-secondary" aria-label="查看五服务健康状态与配置">
-            服务状态与配置
+          <a href="/_setup" className="pg-btn pg-btn-secondary" aria-label={i18n.topbar.setupLinkAria}>
+            {i18n.topbar.setupLink}
           </a>
+          <button
+            id="btn-lang-toggle"
+            type="button"
+            className="pg-lang-toggle"
+            data-lang={lang}
+            aria-label={i18n.langToggleAria}
+            onClick={handleToggleLang}
+          >
+            <span className={`pg-lang-opt ${lang === 'zh' ? 'is-active' : ''}`}>中文</span>
+            <span aria-hidden="true">/</span>
+            <span className={`pg-lang-opt ${lang === 'en' ? 'is-active' : ''}`}>EN</span>
+          </button>
         </nav>
       </header>
 
       {loading ? (
         <section className="pg-card pg-empty-auth" role="status" aria-live="polite">
-          <h2>正在自动关联当前登录环境...</h2>
-          <p>正在读取当前同源登录会话、Development 环境标识符与工作流列表。</p>
+          <h2>{i18n.states.loadingTitle}</h2>
+          <p>{i18n.states.loadingDesc}</p>
         </section>
       ) : !jwt ? (
         <section className="pg-card pg-empty-auth" role="alert">
-          <h2>尚未登录 Novu 控制台</h2>
-          <p>请先在同源 Novu 控制台完成注册或登录，测试台将自动关联当前 Development 环境与 API Key。</p>
-          <a href="/auth/sign-in" className="pg-btn pg-btn-primary" aria-label="前往登录或注册 Novu 控制台">
-            前往登录 / 注册
+          <h2>{i18n.states.noAuthTitle}</h2>
+          <p>{i18n.states.noAuthDesc}</p>
+          <a href="/auth/sign-in" className="pg-btn pg-btn-primary" aria-label={i18n.states.goSignInAria}>
+            {i18n.states.goSignIn}
           </a>
         </section>
       ) : loadError ? (
         <section className="pg-card pg-empty-auth" role="alert">
-          <h2>环境加载失败</h2>
+          <h2>{i18n.states.errorTitle}</h2>
           <p>{loadError}</p>
           <button
             type="button"
             className="pg-btn pg-btn-primary"
-            aria-label="重新加载 Novu 工作区环境"
+            aria-label={i18n.states.retryAria}
             onClick={() => void loadWorkspaceData()}
           >
-            重试加载
+            {i18n.states.retry}
           </button>
         </section>
       ) : (
         <>
           {/* Feature Tabs */}
-          <div className="pg-tabs-bar" role="tablist" aria-label="站内信测试台功能分区">
+          <div className="pg-tabs-bar" role="tablist" aria-label={i18n.tabs.listAria}>
             <button
               id="tab-sandbox"
               type="button"
@@ -1341,7 +1355,7 @@ function PlaygroundApp() {
               className="pg-tab-btn"
               onClick={() => setActiveTab('sandbox')}
             >
-              1. 多订阅者实时沙盒
+              {i18n.tabs.sandbox}
             </button>
             <button
               id="tab-templates"
@@ -1352,7 +1366,7 @@ function PlaygroundApp() {
               className="pg-tab-btn"
               onClick={() => setActiveTab('templates')}
             >
-              2. 预设模板库与 JSON 导入/导出
+              {i18n.tabs.templates}
             </button>
             <button
               id="tab-analytics"
@@ -1363,7 +1377,7 @@ function PlaygroundApp() {
               className="pg-tab-btn"
               onClick={() => setActiveTab('analytics')}
             >
-              3. 投递与偏好拦截统计
+              {i18n.tabs.analytics}
             </button>
           </div>
 
@@ -1373,38 +1387,41 @@ function PlaygroundApp() {
               <section className="pg-card" aria-labelledby="trigger-panel-title">
                 <div className="pg-card-head">
                   <div>
-                    <h2 id="trigger-panel-title">多订阅者工作流触发与批量广播</h2>
-                    <p className="pg-card-sub">切换角色订阅者独立验证收件箱与偏好，或一键批量广播对比送达与拦截</p>
+                    <h2 id="trigger-panel-title">{ts.title}</h2>
+                    <p className="pg-card-sub">{ts.subtitle}</p>
                   </div>
                   <button
                     id="btn-refresh-workflows"
                     type="button"
                     className="pg-btn pg-btn-secondary pg-btn-sm"
-                    aria-label="刷新当前环境工作流列表"
+                    aria-label={ts.refreshWorkflowsAria}
                     onClick={() => void loadWorkspaceData()}
                   >
-                    刷新工作流
+                    {ts.refreshWorkflows}
                   </button>
                 </div>
 
-                <div className="pg-meta-strip" aria-label="当前关联环境信息">
+                <div className="pg-meta-strip" aria-label={ts.envStripAria}>
                   <span>
-                    环境：<strong>{selectedEnv?.name || 'Development'}</strong>
+                    {ts.envLabel}
+                    <strong>{selectedEnv?.name || 'Development'}</strong>
                   </span>
                   <span>
-                    Application ID：<code>{selectedEnv?.identifier || '—'}</code>
+                    {ts.appIdLabel}
+                    <code>{selectedEnv?.identifier || '—'}</code>
                   </span>
                   <span>
-                    API Key：<code>{apiKey ? `${apiKey.slice(0, 6)}••••` : '未找到'}</code>
+                    {ts.apiKeyLabel}
+                    <code>{apiKey ? `${apiKey.slice(0, 6)}••••` : ts.notFound}</code>
                   </span>
                 </div>
 
                 {/* Preset & Custom Multi-Subscriber Selector */}
                 <div style={{ marginBottom: '12px' }}>
                   <div style={{ fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>
-                    多角色订阅者（勾选参与广播，点击切换右侧收件箱）：
+                    {ts.multiRoleHeading}
                   </div>
-                  <div className="pg-sub-grid" role="group" aria-label="多角色订阅者列表">
+                  <div className="pg-sub-grid" role="group" aria-label={ts.multiRoleGroupAria}>
                     {allSubscribers.map((sub) => {
                       const isActive = sub.id === activeSubscriberId;
                       const isChecked = broadcastTargets.includes(sub.id);
@@ -1418,7 +1435,7 @@ function PlaygroundApp() {
                             <input
                               type="checkbox"
                               checked={isChecked}
-                              aria-label={`勾选广播目标订阅者 ${sub.label} (${sub.id})`}
+                              aria-label={ts.subCheckboxAria(sub.label, sub.id)}
                               onChange={() => toggleBroadcastTarget(sub.id)}
                             />
                             <span>
@@ -1430,10 +1447,10 @@ function PlaygroundApp() {
                           <button
                             type="button"
                             className={`pg-btn pg-btn-sm ${isActive ? 'pg-btn-primary' : 'pg-btn-secondary'}`}
-                            aria-label={`切换右侧收件箱至订阅者 ${sub.label} (${sub.id})`}
+                            aria-label={ts.subSwitchAria(sub.label, sub.id)}
                             onClick={() => selectActiveSubscriber(sub.id)}
                           >
-                            {isActive ? '当前监听' : '切换'}
+                            {isActive ? ts.activeListening : ts.switchBtn}
                           </button>
                         </div>
                       );
@@ -1443,15 +1460,15 @@ function PlaygroundApp() {
                   <form
                     onSubmit={handleAddCustomSubscriber}
                     style={{ display: 'flex', gap: '6px', marginTop: '8px' }}
-                    aria-label="添加自定义订阅者表单"
+                    aria-label={ts.addSubFormAria}
                   >
                     <input
                       id="pg-new-sub-id"
                       type="text"
                       value={newSubId}
                       onChange={(e) => setNewSubId(e.target.value)}
-                      placeholder="新订阅者 ID（如 dave-qa）"
-                      aria-label="新自定义订阅者 ID"
+                      placeholder={ts.newSubIdPlaceholder}
+                      aria-label={ts.newSubIdAria}
                       style={{ flex: 1, padding: '6px 9px', border: '1px solid #cbd5e1', borderRadius: '8px', fontSize: '12.5px' }}
                     />
                     <input
@@ -1459,58 +1476,58 @@ function PlaygroundApp() {
                       type="text"
                       value={newSubLabel}
                       onChange={(e) => setNewSubLabel(e.target.value)}
-                      placeholder="角色备注（可选）"
-                      aria-label="新自定义订阅者角色备注"
-                      style={{ width: '130px', padding: '6px 9px', border: '1px solid #cbd5e1', borderRadius: '8px', fontSize: '12.5px' }}
+                      placeholder={ts.newSubLabelPlaceholder}
+                      aria-label={ts.newSubLabelAria}
+                      style={{ width: '140px', padding: '6px 9px', border: '1px solid #cbd5e1', borderRadius: '8px', fontSize: '12.5px' }}
                     />
                     <button
                       id="btn-add-subscriber"
                       type="submit"
                       className="pg-btn pg-btn-secondary pg-btn-sm"
-                      aria-label="添加并切换至自定义订阅者"
+                      aria-label={ts.addSubBtnAria}
                     >
-                      + 添加订阅者
+                      {ts.addSubBtn}
                     </button>
                   </form>
                 </div>
 
-                <form className="pg-form" onSubmit={(e) => void handleTrigger(e)} aria-label="触发站内信通知表单">
+                <form className="pg-form" onSubmit={(e) => void handleTrigger(e)} aria-label={ts.triggerFormAria}>
                   <div className="pg-field">
-                    <label htmlFor="pg-subscriber-id">当前单发订阅者 ID（Subscriber ID）</label>
+                    <label htmlFor="pg-subscriber-id">{ts.subscriberIdLabel}</label>
                     <div className="pg-inline-row">
                       <input
                         id="pg-subscriber-id"
                         type="text"
                         value={subscriberInput}
                         onChange={(e) => setSubscriberInput(e.target.value)}
-                        placeholder="dopame-demo-subscriber"
+                        placeholder={DEFAULT_SUBSCRIBER_ID}
                       />
                       <button
                         id="btn-apply-subscriber"
                         type="button"
                         className="pg-btn pg-btn-secondary"
-                        aria-label="应用输入的订阅者 ID 到右侧收件箱"
+                        aria-label={ts.applySubBtnAria}
                         onClick={() => selectActiveSubscriber(subscriberInput)}
                       >
-                        切换订阅者
+                        {ts.applySubBtn}
                       </button>
                     </div>
                   </div>
 
                   <div className="pg-field">
-                    <label htmlFor="pg-workflow-select">选择站内信工作流（Workflow）</label>
+                    <label htmlFor="pg-workflow-select">{ts.workflowLabel}</label>
                     <select
                       id="pg-workflow-select"
                       value={selectedWorkflowId}
                       onChange={(e) => setSelectedWorkflowId(e.target.value)}
-                      aria-label="选择要触发的站内信工作流"
+                      aria-label={ts.workflowSelectAria}
                     >
                       {workflows.length === 0 ? (
-                        <option value="">（当前环境暂无工作流，可前往「模板库」一键创建）</option>
+                        <option value="">{ts.noWorkflowOption}</option>
                       ) : (
                         workflows.map((wf) => (
                           <option key={wf._id || wf.workflowId} value={wf.workflowId}>
-                            {wf.name} ({wf.workflowId}) {wf.active === false ? '[未激活]' : '[已激活]'}
+                            {wf.name} ({wf.workflowId}) {wf.active === false ? ts.wfInactive : ts.wfActive}
                           </option>
                         ))
                       )}
@@ -1518,17 +1535,17 @@ function PlaygroundApp() {
                   </div>
 
                   <div className="pg-field">
-                    <label htmlFor="pg-subject">测试标题（payload.subject）</label>
+                    <label htmlFor="pg-subject">{ts.subjectLabel}</label>
                     <input id="pg-subject" type="text" value={subject} onChange={(e) => setSubject(e.target.value)} />
                   </div>
 
                   <div className="pg-field">
-                    <label htmlFor="pg-body">测试正文（payload.body）</label>
+                    <label htmlFor="pg-body">{ts.bodyLabel}</label>
                     <textarea id="pg-body" rows={2} value={body} onChange={(e) => setBody(e.target.value)} />
                   </div>
 
                   <div className="pg-field">
-                    <label htmlFor="pg-payload">附加 JSON Payload（可选）</label>
+                    <label htmlFor="pg-payload">{ts.payloadLabel}</label>
                     <textarea id="pg-payload" rows={2} value={extraPayload} onChange={(e) => setExtraPayload(e.target.value)} />
                   </div>
 
@@ -1538,28 +1555,28 @@ function PlaygroundApp() {
                       type="submit"
                       className="pg-btn pg-btn-primary"
                       disabled={triggering || !selectedWorkflowId}
-                      aria-label="向当前订阅者触发站内信通知"
+                      aria-label={ts.triggerBtnAria}
                     >
-                      {triggering ? '触发中...' : '触发站内信通知'}
+                      {triggering ? ts.triggeringBtn : ts.triggerBtn}
                     </button>
                     <button
                       id="btn-broadcast-inapp"
                       type="button"
                       className="pg-btn pg-btn-secondary"
                       disabled={broadcasting || !selectedWorkflowId || broadcastTargets.length === 0}
-                      aria-label={`一键批量广播给已勾选的 ${broadcastTargets.length} 位订阅者`}
+                      aria-label={ts.broadcastBtnAria(broadcastTargets.length)}
                       onClick={() => void handleBatchBroadcast()}
                     >
-                      {broadcasting ? '广播投递中...' : `一键批量广播 (${broadcastTargets.length} 人)`}
+                      {broadcasting ? ts.broadcastingBtn : ts.broadcastBtn(broadcastTargets.length)}
                     </button>
                     <button
                       id="btn-check-activity"
                       type="button"
                       className="pg-btn pg-btn-secondary"
-                      aria-label="查看当前订阅者的投递与偏好过滤活动日志"
+                      aria-label={ts.activityBtnAria}
                       onClick={() => void handleLoadActivity()}
                     >
-                      查看活动日志
+                      {ts.activityBtn}
                     </button>
                   </div>
 
@@ -1580,15 +1597,15 @@ function PlaygroundApp() {
                 {broadcastResults.length > 0 && (
                   <div id="pg-broadcast-results" style={{ marginTop: '14px' }}>
                     <strong style={{ fontSize: '13px', display: 'block', marginBottom: '6px' }}>
-                      批量广播送达与偏好拦截对比结果：
+                      {ts.broadcastResultsTitle}
                     </strong>
-                    <table className="pg-table" aria-label="多订阅者批量广播结果对比表">
+                    <table className="pg-table" aria-label={ts.broadcastTableAria}>
                       <thead>
                         <tr>
-                          <th>订阅者</th>
-                          <th>状态</th>
-                          <th>耗时</th>
-                          <th>执行详情</th>
+                          <th>{ts.colSubscriber}</th>
+                          <th>{ts.colStatus}</th>
+                          <th>{ts.colLatency}</th>
+                          <th>{ts.colDetails}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1608,12 +1625,12 @@ function PlaygroundApp() {
                                 }`}
                               >
                                 {row.deliveryState === 'delivered'
-                                  ? '已送达'
+                                  ? ts.outcomeDelivered
                                   : row.deliveryState === 'filtered'
-                                    ? '偏好已拦截'
+                                    ? ts.outcomeFiltered
                                     : row.deliveryState === 'failed'
-                                      ? '失败'
-                                      : '处理中'}
+                                      ? ts.outcomeFailed
+                                      : ts.outcomePending}
                               </span>
                             </td>
                             <td>{row.triggerLatencyMs}ms</td>
@@ -1628,11 +1645,9 @@ function PlaygroundApp() {
                 <hr className="pg-section-divider" />
 
                 <div>
-                  <strong style={{ fontSize: '13px' }}>单发触发历史（最近 {triggerHistory.length} 条）</strong>
+                  <strong style={{ fontSize: '13px' }}>{ts.historyTitle(triggerHistory.length)}</strong>
                   {triggerHistory.length === 0 ? (
-                    <p style={{ margin: '6px 0 0', fontSize: '12px', color: 'var(--text-muted)' }}>
-                      点击「触发站内信通知」后将记录 transactionId 与实时到达耗时。
-                    </p>
+                    <p style={{ margin: '6px 0 0', fontSize: '12px', color: 'var(--text-muted)' }}>{ts.historyEmpty}</p>
                   ) : (
                     <ul className="pg-history-list" id="pg-trigger-log">
                       {triggerHistory.map((item) => (
@@ -1643,10 +1658,10 @@ function PlaygroundApp() {
                             </span>
                             <span className={`pg-pill ${item.status === 'ok' ? 'pg-pill-ok' : 'pg-pill-warn'}`}>
                               {item.deliveredLatencyMs !== undefined
-                                ? `已送达 ${item.deliveredLatencyMs}ms`
+                                ? ts.historyDelivered(item.deliveredLatencyMs)
                                 : item.status === 'ok'
-                                  ? '已触发'
-                                  : '失败'}
+                                  ? ts.historyTriggered
+                                  : ts.outcomeFailed}
                             </span>
                           </div>
                           <div style={{ color: 'var(--text-muted)' }}>
@@ -1661,7 +1676,7 @@ function PlaygroundApp() {
                 {activityText && (
                   <div>
                     <div style={{ marginTop: '12px', fontSize: '12.5px', fontWeight: 600 }}>
-                      Novu 活动执行日志（/v1/notifications）：
+                      {ts.activityLogHeading}
                     </div>
                     <pre id="pg-activity-log" className="pg-activity-box">
                       {activityText}
@@ -1679,6 +1694,7 @@ function PlaygroundApp() {
                   socketUrl={window.location.origin}
                 >
                   <LiveInboxInner
+                    lang={lang}
                     applicationIdentifier={selectedEnv.identifier}
                     subscriberId={activeSubscriberId}
                     subscriberLabel={activeSubObj.label}
@@ -1697,13 +1713,15 @@ function PlaygroundApp() {
               <section className="pg-card" style={{ marginBottom: '16px' }} aria-labelledby="templates-lib-title">
                 <div className="pg-card-head">
                   <div>
-                    <h2 id="templates-lib-title">站内信工作流预设模板库（一键创建即用）</h2>
+                    <h2 id="templates-lib-title">{tt.libTitle}</h2>
                     <p className="pg-card-sub">
-                      内置 3 套高频中文站内信通知模板，一键调用 Novu <code>POST /v2/workflows</code> 在当前环境生成激活工作流
+                      {tt.libSubtitlePrefix}
+                      <code>POST /v2/workflows</code>
+                      {tt.libSubtitleSuffix}
                     </p>
                   </div>
                   <span className="pg-pill pg-pill-info" role="status">
-                    当前环境工作流：{workflows.length} 个
+                    {tt.envWorkflowCount(workflows.length)}
                   </span>
                 </div>
 
@@ -1720,7 +1738,7 @@ function PlaygroundApp() {
                 )}
 
                 <div className="pg-template-grid">
-                  {PRESET_WORKFLOW_TEMPLATES.map((tpl) => {
+                  {presetTemplates.map((tpl) => {
                     const exists = workflows.some((w) => w.workflowId === tpl.workflowId);
                     const busy = creatingTemplateId === tpl.workflowId;
                     return (
@@ -1729,7 +1747,7 @@ function PlaygroundApp() {
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
                             <strong>{tpl.name}</strong>
                             <span className={`pg-pill ${exists ? 'pg-pill-ok' : 'pg-pill-info'}`}>
-                              {exists ? '已创建' : tpl.category}
+                              {exists ? tt.createdBadge : tpl.category}
                             </span>
                           </div>
                           <p style={{ margin: '0 0 8px', fontSize: '12px', color: 'var(--text-muted)' }}>
@@ -1737,15 +1755,15 @@ function PlaygroundApp() {
                           </p>
                           <div className="pg-template-preview">
                             <div>
-                              <strong>ID：</strong>
+                              <strong>{tt.idLabel}</strong>
                               <code>{tpl.workflowId}</code>
                             </div>
                             <div style={{ marginTop: '4px' }}>
-                              <strong>标题：</strong>
+                              <strong>{tt.subjectLabel}</strong>
                               {tpl.subject}
                             </div>
                             <div style={{ marginTop: '4px' }}>
-                              <strong>正文：</strong>
+                              <strong>{tt.bodyLabel}</strong>
                               {tpl.body}
                             </div>
                           </div>
@@ -1755,19 +1773,19 @@ function PlaygroundApp() {
                             type="button"
                             className="pg-btn pg-btn-primary pg-btn-sm"
                             disabled={busy}
-                            aria-label={`一键创建并激活模板工作流 ${tpl.name} (${tpl.workflowId})`}
+                            aria-label={tt.createBtnAria(tpl.name, tpl.workflowId)}
                             onClick={() => void handleCreateTemplate(tpl)}
                           >
-                            {busy ? '创建中...' : exists ? '同步更新模板' : '一键创建并激活'}
+                            {busy ? tt.creatingBtn : exists ? tt.syncUpdateBtn : tt.createActivateBtn}
                           </button>
                           {exists && (
                             <button
                               type="button"
                               className="pg-btn pg-btn-secondary pg-btn-sm"
-                              aria-label={`前往沙盒触发测试 ${tpl.name}`}
+                              aria-label={tt.testInSandboxAria(tpl.name)}
                               onClick={() => handleUseTemplateInSandbox(tpl)}
                             >
-                              去沙盒触发
+                              {tt.testInSandboxBtn}
                             </button>
                           )}
                         </div>
@@ -1780,10 +1798,8 @@ function PlaygroundApp() {
               <section className="pg-card" aria-labelledby="json-io-title">
                 <div className="pg-card-head">
                   <div>
-                    <h2 id="json-io-title">工作流配置 JSON 导出与导入</h2>
-                    <p className="pg-card-sub">
-                      导出当前环境的全部站内信工作流为标准 JSON 以便迁移/备份，或粘贴 JSON 自动重建与更新工作流
-                    </p>
+                    <h2 id="json-io-title">{tt.ioTitle}</h2>
+                    <p className="pg-card-sub">{tt.ioSubtitle}</p>
                   </div>
                 </div>
 
@@ -1801,36 +1817,36 @@ function PlaygroundApp() {
 
                 <div className="pg-two-col">
                   <div className="pg-field">
-                    <label htmlFor="pg-export-json">导出工作流 JSON（当前环境）</label>
+                    <label htmlFor="pg-export-json">{tt.exportLabel}</label>
                     <div className="pg-inline-row" style={{ marginBottom: '6px' }}>
                       <button
                         id="btn-export-workflows"
                         type="button"
                         className="pg-btn pg-btn-primary pg-btn-sm"
-                        aria-label="导出当前环境工作流为 JSON"
+                        aria-label={tt.exportBtnAria}
                         onClick={() => void handleExportWorkflowsJson()}
                       >
-                        导出当前环境 JSON ({workflows.length})
+                        {tt.exportBtn(workflows.length)}
                       </button>
                       <button
                         id="btn-download-export"
                         type="button"
                         className="pg-btn pg-btn-secondary pg-btn-sm"
                         disabled={!exportJsonText}
-                        aria-label="下载导出的工作流 JSON 文件"
+                        aria-label={tt.downloadBtnAria}
                         onClick={handleDownloadExportJson}
                       >
-                        下载 .json
+                        {tt.downloadBtn}
                       </button>
                       <button
                         id="btn-copy-to-import"
                         type="button"
                         className="pg-btn pg-btn-secondary pg-btn-sm"
                         disabled={!exportJsonText}
-                        aria-label="将导出 JSON 填充到右侧导入区用于验证"
+                        aria-label={tt.copyToImportAria}
                         onClick={() => setImportJsonText(exportJsonText)}
                       >
-                        填入导入区
+                        {tt.copyToImportBtn}
                       </button>
                     </div>
                     <textarea
@@ -1838,28 +1854,28 @@ function PlaygroundApp() {
                       className="pg-code-area"
                       readOnly
                       value={exportJsonText}
-                      placeholder="点击「导出当前环境 JSON」生成标准工作流配置..."
+                      placeholder={tt.exportPlaceholder}
                     />
                   </div>
 
                   <div className="pg-field">
-                    <label htmlFor="pg-import-json">导入工作流 JSON（新建或覆盖更新）</label>
+                    <label htmlFor="pg-import-json">{tt.importLabel}</label>
                     <div className="pg-inline-row" style={{ marginBottom: '6px' }}>
                       <button
                         id="btn-import-workflows"
                         type="button"
                         className="pg-btn pg-btn-primary pg-btn-sm"
                         disabled={importing}
-                        aria-label="校验并导入 JSON 中的工作流到当前 Novu 环境"
+                        aria-label={tt.importBtnAria}
                         onClick={() => void handleImportWorkflowsJson()}
                       >
-                        {importing ? '导入同步中...' : '校验并导入到 Novu'}
+                        {importing ? tt.importingBtn : tt.importBtn}
                       </button>
                       <button
                         id="btn-fill-sample-import"
                         type="button"
                         className="pg-btn pg-btn-secondary pg-btn-sm"
-                        aria-label="填充示例导入工作流 JSON"
+                        aria-label={tt.fillSampleAria}
                         onClick={() =>
                           setImportJsonText(
                             JSON.stringify(
@@ -1868,11 +1884,11 @@ function PlaygroundApp() {
                                 workflows: [
                                   {
                                     workflowId: 'dopame-imported-alert',
-                                    name: 'JSON 导入安全告警',
-                                    description: '通过 JSON 导入器自动创建的站内信工作流',
+                                    name: tt.sampleImportName,
+                                    description: tt.sampleImportDesc,
                                     active: true,
                                     inApp: {
-                                      subject: '【安全告警】{{payload.subject}}',
+                                      subject: tt.sampleImportSubject,
                                       body: '{{payload.body}}',
                                     },
                                   },
@@ -1884,7 +1900,7 @@ function PlaygroundApp() {
                           )
                         }
                       >
-                        填充示例 JSON
+                        {tt.fillSampleBtn}
                       </button>
                     </div>
                     <textarea
@@ -1892,7 +1908,7 @@ function PlaygroundApp() {
                       className="pg-code-area"
                       value={importJsonText}
                       onChange={(e) => setImportJsonText(e.target.value)}
-                      placeholder='粘贴 {"workflows": [{"workflowId": "...", "name": "...", "inApp": {"subject": "...", "body": "..."}}]}'
+                      placeholder={tt.importPlaceholder}
                     />
                   </div>
                 </div>
@@ -1906,9 +1922,11 @@ function PlaygroundApp() {
               <section className="pg-card" aria-labelledby="analytics-title">
                 <div className="pg-card-head">
                   <div>
-                    <h2 id="analytics-title">站内信投递与偏好拦截统计分析</h2>
+                    <h2 id="analytics-title">{ta.title}</h2>
                     <p className="pg-card-sub">
-                      实时聚合 Novu <code>/v1/notifications</code> 执行明细与实时到达延迟，量化呈现偏好过滤效果
+                      {ta.subtitlePrefix}
+                      <code>/v1/notifications</code>
+                      {ta.subtitleSuffix}
                     </p>
                   </div>
                   <button
@@ -1916,10 +1934,10 @@ function PlaygroundApp() {
                     type="button"
                     className="pg-btn pg-btn-primary pg-btn-sm"
                     disabled={analyticsLoading}
-                    aria-label="刷新投递与偏好拦截统计数据"
+                    aria-label={ta.refreshBtnAria}
                     onClick={() => void loadAnalytics()}
                   >
-                    {analyticsLoading ? '统计中...' : '刷新统计'}
+                    {analyticsLoading ? ta.refreshingBtn : ta.refreshBtn}
                   </button>
                 </div>
 
@@ -1929,62 +1947,62 @@ function PlaygroundApp() {
                   </div>
                 )}
 
-                <div className="pg-kpi-grid" role="region" aria-label="核心投递指标卡片">
+                <div className="pg-kpi-grid" role="region" aria-label={ta.kpiRegionAria}>
                   <div className="pg-kpi-card">
-                    <span className="pg-kpi-label">总触发次数</span>
+                    <span className="pg-kpi-label">{ta.kpiTotal}</span>
                     <strong id="kpi-total" className="pg-kpi-value">
                       {analyticsMetrics.total}
                     </strong>
                   </div>
                   <div className="pg-kpi-card pg-kpi-ok">
-                    <span className="pg-kpi-label">成功送达数</span>
+                    <span className="pg-kpi-label">{ta.kpiDelivered}</span>
                     <strong id="kpi-delivered" className="pg-kpi-value">
                       {analyticsMetrics.delivered}
                     </strong>
                   </div>
                   <div className="pg-kpi-card pg-kpi-warn">
-                    <span className="pg-kpi-label">偏好拦截 / 跳过</span>
+                    <span className="pg-kpi-label">{ta.kpiFiltered}</span>
                     <strong id="kpi-filtered" className="pg-kpi-value">
                       {analyticsMetrics.filtered}
                     </strong>
                   </div>
                   <div className="pg-kpi-card">
-                    <span className="pg-kpi-label">执行失败数</span>
+                    <span className="pg-kpi-label">{ta.kpiFailed}</span>
                     <strong id="kpi-failed" className="pg-kpi-value">
                       {analyticsMetrics.failed}
                     </strong>
                   </div>
                   <div className="pg-kpi-card pg-kpi-info">
-                    <span className="pg-kpi-label">实际送达率</span>
+                    <span className="pg-kpi-label">{ta.kpiRate}</span>
                     <strong id="kpi-rate" className="pg-kpi-value">
                       {analyticsMetrics.rate}%
                     </strong>
                   </div>
                   <div className="pg-kpi-card pg-kpi-info">
-                    <span className="pg-kpi-label">平均实时耗时</span>
+                    <span className="pg-kpi-label">{ta.kpiAvgLatency}</span>
                     <strong id="kpi-avg-latency" className="pg-kpi-value">
                       {analyticsMetrics.avgLatencyMs !== null ? `${analyticsMetrics.avgLatencyMs}ms` : '—'}
                     </strong>
                   </div>
                 </div>
 
-                <h3 style={{ margin: '8px 0 8px', fontSize: '14px' }}>按工作流维度统计</h3>
-                <table className="pg-table" id="pg-workflow-stats-table" aria-label="按工作流维度投递与拦截统计表">
+                <h3 style={{ margin: '8px 0 8px', fontSize: '14px' }}>{ta.byWorkflowTitle}</h3>
+                <table className="pg-table" id="pg-workflow-stats-table" aria-label={ta.byWorkflowTableAria}>
                   <thead>
                     <tr>
-                      <th>工作流名称 / ID</th>
-                      <th>总触发</th>
-                      <th>已送达</th>
-                      <th>偏好拦截</th>
-                      <th>失败</th>
-                      <th>送达率</th>
+                      <th>{ta.colWfNameId}</th>
+                      <th>{ta.colTotalTriggers}</th>
+                      <th>{ta.colDelivered}</th>
+                      <th>{ta.colFiltered}</th>
+                      <th>{ta.colFailed}</th>
+                      <th>{ta.colRate}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {analyticsMetrics.workflowBreakdown.length === 0 ? (
                       <tr>
                         <td colSpan={6} style={{ color: 'var(--text-muted)' }}>
-                          暂无触发记录，请先在「多订阅者实时沙盒」触发工作流。
+                          {ta.byWorkflowEmpty}
                         </td>
                       </tr>
                     ) : (
@@ -2015,15 +2033,15 @@ function PlaygroundApp() {
                   }}
                 >
                   <h3 style={{ margin: 0, fontSize: '14px' }}>
-                    最近执行记录明细（显示 {filteredAnalyticsItems.length} / {analyticsItems.length} 条）
+                    {ta.recentLogsTitle(filteredAnalyticsItems.length, analyticsItems.length)}
                   </h3>
-                  <div className="pg-filter-row" role="group" aria-label="按执行状态筛选通知记录">
+                  <div className="pg-filter-row" role="group" aria-label={ta.filterGroupAria}>
                     {(
                       [
-                        ['all', '全部'],
-                        ['delivered', '已送达'],
-                        ['filtered', '偏好已拦截'],
-                        ['failed', '失败'],
+                        ['all', ta.filterAll],
+                        ['delivered', ta.filterDelivered],
+                        ['filtered', ta.filterFiltered],
+                        ['failed', ta.filterFailed],
                       ] as const
                     ).map(([key, label]) => (
                       <button
@@ -2034,7 +2052,7 @@ function PlaygroundApp() {
                           analyticsFilter === key ? 'pg-filter-active' : ''
                         }`}
                         aria-pressed={analyticsFilter === key}
-                        aria-label={`按状态筛选：${label}`}
+                        aria-label={ta.filterAria(label)}
                         onClick={() => setAnalyticsFilter(key)}
                       >
                         {label}
@@ -2043,21 +2061,21 @@ function PlaygroundApp() {
                   </div>
                 </div>
 
-                <table className="pg-table" id="pg-analytics-log-table" aria-label="站内信执行与偏好过滤记录表">
+                <table className="pg-table" id="pg-analytics-log-table" aria-label={ta.logTableAria}>
                   <thead>
                     <tr>
-                      <th>时间</th>
-                      <th>工作流</th>
-                      <th>订阅者</th>
-                      <th>状态</th>
-                      <th>执行步骤明细</th>
+                      <th>{ta.colTime}</th>
+                      <th>{ta.colWorkflow}</th>
+                      <th>{ta.colSubscriber}</th>
+                      <th>{ta.colStatus}</th>
+                      <th>{ta.colExecDetails}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredAnalyticsItems.length === 0 ? (
                       <tr>
                         <td colSpan={5} style={{ color: 'var(--text-muted)' }}>
-                          当前筛选条件下暂无记录。
+                          {ta.logEmpty}
                         </td>
                       </tr>
                     ) : (
@@ -2085,11 +2103,11 @@ function PlaygroundApp() {
                               }`}
                             >
                               {item.outcome === 'delivered'
-                                ? '已送达'
+                                ? ts.outcomeDelivered
                                 : item.outcome === 'filtered'
-                                  ? '偏好已拦截'
+                                  ? ts.outcomeFiltered
                                   : item.outcome === 'failed'
-                                    ? '失败'
+                                    ? ts.outcomeFailed
                                     : item.jobStatus}
                             </span>
                           </td>

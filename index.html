@@ -15,7 +15,7 @@
           <span class="brand-mark" aria-hidden="true">N</span>
           <div>
             <h1>Novu Community Edition</h1>
-            <p class="subtitle">Dopame OS 同源网关 · 五服务实时健康状态与外置 MongoDB 配置</p>
+            <p class="subtitle" data-i18n="topbar.subtitle">Dopame OS 同源网关 · 五服务实时健康状态与外置 MongoDB 配置</p>
           </div>
         </div>
         <div class="topbar-actions">
@@ -26,6 +26,8 @@
             id="btn-open-dashboard"
             href="/"
             class="btn btn-primary hidden"
+            data-i18n="topbar.openDashboard"
+            data-i18n-aria="topbar.openDashboardAria"
             aria-label="进入同源托管的 Novu 社区版主控制台"
           >
             进入 Novu Dashboard
@@ -34,6 +36,8 @@
             id="btn-open-playground"
             href="/_playground"
             class="btn btn-secondary hidden"
+            data-i18n="topbar.openPlayground"
+            data-i18n-aria="topbar.openPlaygroundAria"
             aria-label="打开 Novu 站内信测试台"
           >
             打开站内信测试台
@@ -42,9 +46,22 @@
             id="btn-refresh"
             type="button"
             class="btn btn-secondary"
+            data-i18n="topbar.refresh"
+            data-i18n-aria="topbar.refreshAria"
             aria-label="重新检测全部五项服务状态"
           >
             刷新状态
+          </button>
+          <button
+            id="btn-lang-toggle"
+            type="button"
+            class="lang-toggle-btn"
+            aria-label="切换界面语言至 English（当前：中文）"
+            data-lang="zh"
+          >
+            <span class="lang-opt is-active" data-lang-opt="zh">中文</span>
+            <span aria-hidden="true">/</span>
+            <span class="lang-opt" data-lang-opt="en">EN</span>
           </button>
         </div>
       </header>
@@ -59,15 +76,17 @@
           <p id="hero-desc" class="banner-desc">
             正在检测外置 MongoDB、随包内置 Redis 以及 Novu 核心服务（API / Worker / WebSocket）的实时运行状态。
           </p>
-          <div id="hero-meta" class="meta-row" aria-label="关键连接详情"></div>
+          <div id="hero-meta" class="meta-row" data-i18n-aria="hero.metaAria" aria-label="关键连接详情"></div>
         </section>
 
         <!-- 5-Service Live Health Grid -->
         <section class="card" aria-labelledby="services-grid-title">
           <div class="card-head">
             <div>
-              <h2 id="services-grid-title">五项核心服务实时健康状态</h2>
-              <p class="card-sub">所有子服务均动态分配 127.0.0.1 独立空闲端口，由总控网关统一同源反代（/v1、/v2、/socket.io）</p>
+              <h2 id="services-grid-title" data-i18n="services.title">五项核心服务实时健康状态</h2>
+              <p class="card-sub" data-i18n="services.subtitle">
+                所有子服务均动态分配 127.0.0.1 独立空闲端口，由总控网关统一同源反代（/v1、/v2、/socket.io）
+              </p>
             </div>
             <div class="service-toolbar-actions">
               <span id="last-checked-display" class="last-checked-text" role="status" aria-live="polite">
@@ -79,6 +98,7 @@
                 role="switch"
                 aria-checked="true"
                 class="btn btn-secondary btn-sm switch-btn switch-on"
+                data-i18n-aria="services.autoRefreshAria"
                 aria-label="切换五服务健康状态自动刷新开关（每5秒）"
               >
                 自动刷新 (5s)：开启
@@ -87,6 +107,8 @@
                 id="btn-restart-novu"
                 type="button"
                 class="btn btn-secondary btn-sm hidden"
+                data-i18n="services.restartNovu"
+                data-i18n-aria="services.restartNovuAria"
                 aria-label="重新拉起 Novu API、Worker 与 WebSocket 三服务"
               >
                 重启三后端
@@ -94,10 +116,10 @@
             </div>
           </div>
 
-          <div class="service-grid" role="list" aria-label="五项服务状态列表">
+          <div class="service-grid" role="list" data-i18n-aria="services.listAria" aria-label="五项服务状态列表">
             <article id="svc-mongo" class="svc-tile svc-pending" role="listitem">
               <div class="svc-head">
-                <strong>1. 外置 MongoDB</strong>
+                <strong data-i18n="services.mongoTitle">1. 外置 MongoDB</strong>
                 <span id="svc-mongo-badge" class="status-pill status-loading">检测中</span>
               </div>
               <p id="svc-mongo-detail" class="svc-detail">等待探测...</p>
@@ -106,7 +128,7 @@
 
             <article id="svc-redis" class="svc-tile svc-pending" role="listitem">
               <div class="svc-head">
-                <strong>2. 内置 Redis</strong>
+                <strong data-i18n="services.redisTitle">2. 内置 Redis</strong>
                 <span id="svc-redis-badge" class="status-pill status-loading">启动中</span>
               </div>
               <p id="svc-redis-detail" class="svc-detail">等待就绪...</p>
@@ -143,8 +165,8 @@
 
           <div id="service-logs-section" class="logs-panel" aria-labelledby="logs-panel-title">
             <div class="logs-header">
-              <h3 id="logs-panel-title">三后端最近运行日志摘要</h3>
-              <div class="logs-tabs" role="tablist" aria-label="选择要查看运行日志的 Novu 子服务">
+              <h3 id="logs-panel-title" data-i18n="logs.title">三后端最近运行日志摘要</h3>
+              <div class="logs-tabs" role="tablist" data-i18n-aria="logs.tabsAria" aria-label="选择要查看运行日志的 Novu 子服务">
                 <button
                   type="button"
                   role="tab"
@@ -190,39 +212,39 @@
           <section class="card" aria-labelledby="mongo-card-title">
             <div class="card-head">
               <div>
-                <h2 id="mongo-card-title">外置 MongoDB 连接配置</h2>
-                <p class="card-sub">保存通过校验的 MONGO_URL 后自动落盘并热拉起 Novu 三后端</p>
+                <h2 id="mongo-card-title" data-i18n="mongo.title">外置 MongoDB 连接配置</h2>
+                <p class="card-sub" data-i18n="mongo.subtitle">保存通过校验的 MONGO_URL 后自动落盘并热拉起 Novu 三后端</p>
               </div>
               <span id="mongo-badge" class="status-pill status-loading">检测中</span>
             </div>
 
-            <dl class="kv-list" aria-label="MongoDB 连接属性">
+            <dl class="kv-list" data-i18n-aria="mongo.kvAria" aria-label="MongoDB 连接属性">
               <div class="kv-item">
-                <dt>当前连接地址</dt>
+                <dt data-i18n="mongo.uriLabel">当前连接地址</dt>
                 <dd><code id="mongo-uri-display">—</code></dd>
               </div>
               <div class="kv-item">
-                <dt>配置来源</dt>
+                <dt data-i18n="mongo.sourceLabel">配置来源</dt>
                 <dd id="mongo-source-display">—</dd>
               </div>
               <div class="kv-item">
-                <dt>服务版本 / 延迟</dt>
+                <dt data-i18n="mongo.versionLabel">服务版本 / 延迟</dt>
                 <dd id="mongo-version-display">—</dd>
               </div>
               <div class="kv-item">
-                <dt>配置文件路径</dt>
+                <dt data-i18n="mongo.configPathLabel">配置文件路径</dt>
                 <dd><code id="config-path-display">—</code></dd>
               </div>
             </dl>
 
             <div id="mongo-error-box" class="error-box hidden" role="alert">
-              <strong>连接错误详情：</strong>
+              <strong data-i18n="mongo.errorPrefix">连接错误详情：</strong>
               <span id="mongo-error-text"></span>
             </div>
 
-            <form id="mongo-form" class="mongo-form" aria-label="配置外置 MongoDB 连接">
+            <form id="mongo-form" class="mongo-form" data-i18n-aria="mongo.formAria" aria-label="配置外置 MongoDB 连接">
               <div class="form-group">
-                <label for="mongo-url-input">MongoDB 连接地址（MONGO_URL）</label>
+                <label for="mongo-url-input" data-i18n="mongo.inputLabel">MongoDB 连接地址（MONGO_URL）</label>
                 <input
                   id="mongo-url-input"
                   name="mongoUrl"
@@ -233,17 +255,19 @@
                   aria-describedby="mongo-url-help"
                   required
                 />
-                <p id="mongo-url-help" class="field-help">
+                <p id="mongo-url-help" class="field-help" data-i18n-html="mongo.inputHelp">
                   支持标准 <code>mongodb://host:port/novu-db</code> 或本地 Unix Socket 路径 <code>/tmp/mongodb-27017.sock</code>。
                 </p>
               </div>
 
-              <div class="preset-row" aria-label="常用 MongoDB 地址快捷填充">
-                <span class="preset-label">快捷填充：</span>
+              <div class="preset-row" data-i18n-aria="mongo.presetRowAria" aria-label="常用 MongoDB 地址快捷填充">
+                <span class="preset-label" data-i18n="mongo.presetLabel">快捷填充：</span>
                 <button
                   type="button"
                   class="btn btn-chip"
                   data-preset="mongodb://127.0.0.1:27017/novu-db"
+                  data-i18n="mongo.presetTcp"
+                  data-i18n-aria="mongo.presetTcpAria"
                   aria-label="填充默认 TCP 地址 mongodb://127.0.0.1:27017/novu-db"
                 >
                   默认 TCP (127.0.0.1:27017)
@@ -252,6 +276,8 @@
                   type="button"
                   class="btn btn-chip"
                   data-preset="/tmp/mongodb-27017.sock"
+                  data-i18n="mongo.presetSock"
+                  data-i18n-aria="mongo.presetSockAria"
                   aria-label="填充 Unix Socket 地址 /tmp/mongodb-27017.sock"
                 >
                   Unix Socket (/tmp/mongodb-27017.sock)
@@ -263,6 +289,8 @@
                   id="btn-test-mongo"
                   type="button"
                   class="btn btn-secondary"
+                  data-i18n="mongo.testBtn"
+                  data-i18n-aria="mongo.testBtnAria"
                   aria-label="测试输入的 MongoDB 连接地址"
                 >
                   测试连接
@@ -271,6 +299,8 @@
                   id="btn-save-mongo"
                   type="submit"
                   class="btn btn-primary"
+                  data-i18n="mongo.saveBtn"
+                  data-i18n-aria="mongo.saveBtnAria"
                   aria-label="保存 MongoDB 地址并连接启动 Novu 服务"
                 >
                   保存并连接
@@ -285,41 +315,41 @@
           <section class="card" aria-labelledby="runtime-card-title">
             <div class="card-head">
               <div>
-                <h2 id="runtime-card-title">网关运行环境与持久化状态</h2>
-                <p class="card-sub">纯 Bun 1.4 社区版运行栈 · 零 V8 原生依赖 · 自动密钥持久化</p>
+                <h2 id="runtime-card-title" data-i18n="runtime.title">网关运行环境与持久化状态</h2>
+                <p class="card-sub" data-i18n="runtime.subtitle">纯 Bun 1.4 社区版运行栈 · 零 V8 原生依赖 · 自动密钥持久化</p>
               </div>
               <span id="redis-badge" class="status-pill status-loading">检测中</span>
             </div>
 
-            <dl class="kv-list" aria-label="运行时与数据目录属性">
+            <dl class="kv-list" data-i18n-aria="runtime.kvAria" aria-label="运行时与数据目录属性">
               <div class="kv-item">
-                <dt>运行后端 / 同源入口</dt>
+                <dt data-i18n="runtime.backendLabel">运行后端 / 同源入口</dt>
                 <dd><code id="runtime-display">—</code></dd>
               </div>
               <div class="kv-item">
-                <dt>内置 Redis 端口</dt>
+                <dt data-i18n="runtime.redisPortLabel">内置 Redis 端口</dt>
                 <dd><code id="redis-addr-display">—</code></dd>
               </div>
               <div class="kv-item">
-                <dt>Redis 数据目录</dt>
+                <dt data-i18n="runtime.redisDirLabel">Redis 数据目录</dt>
                 <dd><code id="redis-datadir-display">—</code></dd>
               </div>
               <div class="kv-item">
-                <dt>持久化密钥文件</dt>
+                <dt data-i18n="runtime.secretsLabel">持久化密钥文件</dt>
                 <dd><code id="secrets-path-display">—</code></dd>
               </div>
             </dl>
 
             <div class="readiness-box" aria-labelledby="readiness-title">
-              <h3 id="readiness-title">同源网关路由与安全检查</h3>
+              <h3 id="readiness-title" data-i18n="runtime.readinessTitle">同源网关路由与安全检查</h3>
               <ul class="check-list" id="readiness-list">
                 <li class="check-item check-ok">
                   <span class="check-dot" aria-hidden="true">✓</span>
-                  <span>纯 JS 鉴权（<code>bcryptjs</code> 替代原生 V8 <code>bcrypt</code>，0 V8 <code>.node</code>）</span>
+                  <span data-i18n-html="runtime.chkAuth">纯 JS 鉴权（<code>bcryptjs</code> 替代原生 V8 <code>bcrypt</code>，0 V8 <code>.node</code>）</span>
                 </li>
                 <li id="chk-secrets" class="check-item check-ok">
                   <span class="check-dot" aria-hidden="true">✓</span>
-                  <span>自动生成并持久化 <code>JWT_SECRET</code> / 32 位 <code>STORE_ENCRYPTION_KEY</code></span>
+                  <span data-i18n-html="runtime.chkSecrets">自动生成并持久化 <code>JWT_SECRET</code> / 32 位 <code>STORE_ENCRYPTION_KEY</code></span>
                 </li>
                 <li id="chk-proxy" class="check-item check-pending">
                   <span class="check-dot" aria-hidden="true">…</span>
@@ -338,26 +368,28 @@
         <section id="install-guide-section" class="card guide-card" aria-labelledby="guide-title">
           <div class="card-head">
             <div>
-              <h2 id="guide-title">外置 MongoDB 8.0 快速安装与启动指引</h2>
-              <p class="card-sub">在宿主机启动 MongoDB 后，在上方填入地址点击「测试连接」或「保存并连接」即可自动拉起 Novu</p>
+              <h2 id="guide-title" data-i18n="guide.title">外置 MongoDB 8.0 快速安装与启动指引</h2>
+              <p class="card-sub" data-i18n="guide.subtitle">
+                在宿主机启动 MongoDB 后，在上方填入地址点击「测试连接」或「保存并连接」即可自动拉起 Novu
+              </p>
             </div>
           </div>
           <div class="guide-grid">
             <article class="guide-item">
-              <h3>Ubuntu 24.04 / Debian（Dopame OS 推荐）</h3>
-              <pre><code>sudo apt-get update && sudo apt-get install -y mongodb-org
+              <h3 data-i18n="guide.ubuntuTitle">Ubuntu 24.04 / Debian（Dopame OS 推荐）</h3>
+              <pre><code id="guide-ubuntu-code">sudo apt-get update && sudo apt-get install -y mongodb-org
 sudo systemctl enable --now mongod
 # 默认监听 127.0.0.1:27017 与 /tmp/mongodb-27017.sock</code></pre>
             </article>
             <article class="guide-item">
-              <h3>Docker 一键启动（开发与测试）</h3>
+              <h3 data-i18n="guide.dockerTitle">Docker 一键启动（开发与测试）</h3>
               <pre><code>docker run -d --name novu-mongo \
   -p 127.0.0.1:27017:27017 \
   -v novu-mongo-data:/data/db mongo:8</code></pre>
             </article>
             <article class="guide-item">
-              <h3>连接地址说明</h3>
-              <pre><code># 默认 TCP 地址：
+              <h3 data-i18n="guide.uriTitle">连接地址说明</h3>
+              <pre><code id="guide-uri-code"># 默认 TCP 地址：
 mongodb://127.0.0.1:27017/novu-db
 # 若启用账号密码：
 mongodb://user:pass@127.0.0.1:27017/novu-db?authSource=admin</code></pre>

@@ -1,14 +1,17 @@
 {
-  "name": "my-app",
+  "name": "novu",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "acdev dev",
+    "prepare:upstream": "node scripts/prepare-upstream.mjs",
+    "build:playground": "node scripts/build-playground.mjs",
+    "bundle": "node scripts/prepare-upstream.mjs && acdev build",
     "build": "acdev build",
-    "check": "acdev check"
+    "check": "acdev check --platform linux"
   },
   "devDependencies": {
-    "@acde/api": "https://pkgs.dopame.ai/acdev/0.1.3/acde-api-0.1.3.tar.gz"
+    "@acde/api": "file:./.acde-sdk"
   },
   "packageManager": "bun@1.4.5"
 }
