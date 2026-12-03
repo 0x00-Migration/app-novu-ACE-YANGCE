@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  ACDEV_VERSION: 2.0.7
+  ACDEV_VERSION: 1.2.3
   NODE_VERSION: 22.23.5
   PNPM_VERSION: 11.28.2
   npm_config_manage_package_manager_versions: "false"
@@ -50,13 +50,25 @@ jobs:
 
       - name: Install acdev ${{ env.ACDEV_VERSION }}
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            libgstreamer1.0-0 \
-            libgstreamer-plugins-base1.0-0 \
-            libfontconfig1 \
-            libpipewire-0.3-0t64
-          curl -fsSL https://pkgs.dopame.ai/acdev/install.sh | sh -s -- --version "$ACDEV_VERSION" --no-modify-path
+          set -euo pipefail
+          command -v zstd >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq zstd)
+          BASE="https://pkgs.dopame.ai/acdev/${ACDEV_VERSION}"
+          TMPD="$(mktemp -d)"
+          trap 'rm -rf "$TMPD"' EXIT
+          curl -fsSL "$BASE/SHA256SUMS" -o "$TMPD/SHA256SUMS"
+          curl -fsSL "$BASE/acdev-${ACDEV_VERSION}.tar.gz" -o "$TMPD/acdev-${ACDEV_VERSION}.tar.gz"
+          curl -fsSL "$BASE/acdevrt-x86_64-unknown-linux-gnu.tar.zst" -o "$TMPD/acdevrt-x86_64-unknown-linux-gnu.tar.zst"
+          curl -fsSL "$BASE/acdev-guest-${ACDEV_VERSION}.tar.gz" -o "$TMPD/acdev-guest-${ACDEV_VERSION}.tar.gz"
+          curl -fsSL "$BASE/acdevtools-x86_64-unknown-linux-gnu.tar.zst" -o "$TMPD/acdevtools-x86_64-unknown-linux-gnu.tar.zst"
+          (cd "$TMPD" && grep -E " (acdev-${ACDEV_VERSION}\.tar\.gz|acdevrt-x86_64-unknown-linux-gnu\.tar\.zst|acdev-guest-${ACDEV_VERSION}\.tar\.gz|acdevtools-x86_64-unknown-linux-gnu\.tar\.zst)$" SHA256SUMS | sha256sum -c -)
+          DEST="$HOME/.acdev/versions/${ACDEV_VERSION}"
+          mkdir -p "$DEST/libexec" "$HOME/.acdev/bin"
+          tar -xzf "$TMPD/acdev-${ACDEV_VERSION}.tar.gz" --strip-components=1 -C "$DEST"
+          tar --zstd -xf "$TMPD/acdevrt-x86_64-unknown-linux-gnu.tar.zst" -C "$DEST/libexec"
+          tar -xzf "$TMPD/acdev-guest-${ACDEV_VERSION}.tar.gz" -C "$DEST/libexec"
+          tar --zstd -xf "$TMPD/acdevtools-x86_64-unknown-linux-gnu.tar.zst" -C "$DEST/libexec"
+          chmod +x "$DEST/bin/acdev" "$DEST/libexec/"*
+          ln -sf "$DEST/bin/acdev" "$HOME/.acdev/bin/acdev"
           echo "$HOME/.acdev/bin" >> "$GITHUB_PATH"
 
       - run: acdev --version
