@@ -18,6 +18,212 @@
       "vendor/novu"
     ]
   },
+  "actions": [
+    {
+      "name": "create_inapp_workflow",
+      "description": "Create and activate an In-App notification workflow in the active Novu Development environment with a configured In-App step (subject and body).",
+      "inputSchema": {
+        "type": "object",
+        "required": ["name", "workflowId", "subject", "body"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Human-readable workflow name"
+          },
+          "workflowId": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+            "description": "Unique workflow slug identifier (lowercase letters, digits, hyphens, underscores)"
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "description": "In-App notification subject template (supports {{payload.*}} variables)"
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "description": "In-App notification body template (supports {{payload.*}} variables)"
+          },
+          "description": {
+            "type": "string",
+            "description": "Optional workflow description"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "workflowId": { "type": "string" },
+          "name": { "type": "string" },
+          "active": { "type": "boolean" },
+          "status": { "type": "string" },
+          "stepsCount": { "type": "integer" }
+        }
+      },
+      "annotations": {
+        "readOnly": false,
+        "destructive": false
+      },
+      "target": { "type": "workflow" }
+    },
+    {
+      "name": "trigger_notification",
+      "description": "Trigger an active Novu workflow for a target subscriber with an optional JSON payload.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["workflowId", "subscriberId"],
+        "additionalProperties": false,
+        "properties": {
+          "workflowId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Workflow identifier to trigger"
+          },
+          "subscriberId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Target subscriber ID"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Optional key-value payload passed into the workflow template"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "acknowledged": { "type": "boolean" },
+          "transactionId": { "type": "string" },
+          "status": { "type": "string" },
+          "workflowId": { "type": "string" },
+          "subscriberId": { "type": "string" }
+        }
+      },
+      "annotations": {
+        "readOnly": false,
+        "destructive": false
+      },
+      "target": { "type": "notification" }
+    },
+    {
+      "name": "list_inbox_notifications",
+      "description": "Fetch a subscriber's In-App inbox notifications and current unread count from Novu.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["subscriberId"],
+        "additionalProperties": false,
+        "properties": {
+          "subscriberId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Subscriber ID whose inbox notifications should be queried"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Maximum number of notifications to return (default 20)"
+          },
+          "read": {
+            "type": "boolean",
+            "description": "Optional filter: true for read notifications, false for unread only"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriberId": { "type": "string" },
+          "unreadCount": { "type": "integer" },
+          "totalCount": { "type": "integer" },
+          "notifications": {
+            "type": "array",
+            "items": { "type": "object" }
+          }
+        }
+      },
+      "annotations": {
+        "readOnly": true,
+        "destructive": false
+      },
+      "target": { "type": "inbox" }
+    },
+    {
+      "name": "update_subscriber_preference",
+      "description": "Enable or disable the In-App notification channel preference for a subscriber on a specific workflow.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["subscriberId", "workflowId", "enabled"],
+        "additionalProperties": false,
+        "properties": {
+          "subscriberId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Target subscriber ID"
+          },
+          "workflowId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Workflow identifier whose In-App channel preference should be updated"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "true to allow In-App notifications, false to mute/filter them"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriberId": { "type": "string" },
+          "workflowId": { "type": "string" },
+          "enabled": { "type": "boolean" },
+          "channels": { "type": "object" }
+        }
+      },
+      "annotations": {
+        "readOnly": false,
+        "destructive": false
+      },
+      "target": { "type": "preference" }
+    },
+    {
+      "name": "get_service_health",
+      "description": "Inspect live health status, dynamic loopback ports, PIDs, latencies, and MongoDB connection source for all 5 Novu services (MongoDB, Redis, API, Worker, WebSocket).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "refreshMongo": {
+            "type": "boolean",
+            "description": "Re-probe MongoDB immediately before returning health status (default true)"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "novuReady": { "type": "boolean" },
+          "origin": { "type": "string" },
+          "mongo": { "type": "object" },
+          "redis": { "type": "object" },
+          "services": { "type": "object" },
+          "checkedAt": { "type": "string" }
+        }
+      },
+      "annotations": {
+        "readOnly": true,
+        "destructive": false
+      },
+      "target": { "type": "service" }
+    }
+  ],
   "capabilities": {},
   "optional": [],
   "services": [],

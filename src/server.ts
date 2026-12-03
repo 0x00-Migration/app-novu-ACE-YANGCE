@@ -3,6 +3,7 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { handleActionBridge } from './services/actions-bridge.ts';
 import {
   getConfigFilePath,
   probeMongoUri,
@@ -173,7 +174,7 @@ async function buildStatusPayload(refreshMongo = false) {
 
   return {
     app: 'novu',
-    phase: 'phase-3',
+    phase: 'phase-4',
     runtime:
       typeof (globalThis as any).Bun !== 'undefined'
         ? `bun/${(globalThis as any).Bun.version}`
@@ -231,16 +232,34 @@ function serveFile(filePath: string, res: ServerResponse): void {
   res.end(data);
 }
 
-function serveSetupPage(res: ServerResponse): void {
+function isAcdeRuntimeRequest(req: IncomingMessage): boolean {
+  if (process.env.ACDE_APP_SOCKETS) return true;
+  const host = String(req.headers.host || '').toLowerCase();
+  return host === 'acde.local' || host.startsWith('acde.local:');
+}
+
+const ACDE_ACTIONS_SCRIPT_TAG = '<script type="module" src="/_playground/acde-actions.js"></script>';
+
+function injectBeforeBodyClose(html: string, snippet: string): string {
+  if (html.includes('</body>')) {
+    return html.replace('</body>', `${snippet}</body>`);
+  }
+  return html + snippet;
+}
+
+function serveSetupPage(req: IncomingMessage, res: ServerResponse): void {
   const htmlPath = resolveSetupAssetPath('index.html');
   if (!htmlPath) {
     sendJson(res, 500, { ok: false, error: 'Setup index.html not found' });
     return;
   }
-  const html = fs
+  let html = fs
     .readFileSync(htmlPath, 'utf8')
     .replace('./src/styles.css', '/_setup/styles.css')
     .replace('./src/main.js', '/_setup/main.js');
+  if (isAcdeRuntimeRequest(req)) {
+    html = injectBeforeBodyClose(html, `\n${ACDE_ACTIONS_SCRIPT_TAG}\n`);
+  }
   res.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
@@ -248,7 +267,7 @@ function serveSetupPage(res: ServerResponse): void {
   res.end(html);
 }
 
-function servePlayground(pathname: string, res: ServerResponse): boolean {
+function servePlayground(req: IncomingMessage, pathname: string, res: ServerResponse): boolean {
   const playgroundDir = path.join(orchestrator.getDashboardDir(), '_playground');
   if (!fs.existsSync(path.join(playgroundDir, 'index.html'))) {
     return false;
@@ -262,6 +281,18 @@ function servePlayground(pathname: string, res: ServerResponse): boolean {
   }
   if (!fs.existsSync(target) || fs.statSync(target).isDirectory()) {
     return false;
+  }
+  if (rel === 'index.html') {
+    let html = fs.readFileSync(target, 'utf8');
+    if (isAcdeRuntimeRequest(req)) {
+      html = injectBeforeBodyClose(html, `\n${ACDE_ACTIONS_SCRIPT_TAG}\n`);
+    }
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end(html);
+    return true;
   }
   serveFile(target, res);
   return true;
@@ -317,6 +348,42 @@ const DASHBOARD_QUICK_NAV_SNIPPET = `
   <a href="/_playground" class="dopame-nav-primary" aria-label="打开站内信测试台">站内信测试台</a>
   <a href="/_setup" class="dopame-nav-secondary" aria-label="查看五服务状态与配置">服务状态与配置</a>
 </nav>
+<script id="dopame-a11y-enhancer">
+(function () {
+  function enhanceA11y() {
+    var addBtn = document.querySelector('[data-testid="add-step-menu-button"]');
+    if (addBtn && !addBtn.getAttribute('aria-label')) {
+      addBtn.setAttribute('aria-label', '添加工作流步骤 (Add workflow step)');
+    }
+    var buttons = document.querySelectorAll('button');
+    for (var i = 0; i < buttons.length; i++) {
+      var b = buttons[i];
+      if (b.getAttribute('aria-label') || b.getAttribute('aria-labelledby')) continue;
+      if ((b.textContent || '').trim()) continue;
+      var img = b.querySelector('img[alt]');
+      if (img && img.getAttribute('alt')) {
+        b.setAttribute('aria-label', '用户菜单: ' + img.getAttribute('alt'));
+        continue;
+      }
+      if (b.querySelector('[data-testid="add-step-menu-button"]')) {
+        b.setAttribute('aria-label', '添加工作流步骤');
+        continue;
+      }
+      var title = b.getAttribute('title');
+      if (title) {
+        b.setAttribute('aria-label', title);
+      }
+    }
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', enhanceA11y, { once: true });
+  } else {
+    enhanceA11y();
+  }
+  var mo = new MutationObserver(enhanceA11y);
+  mo.observe(document.documentElement, { childList: true, subtree: true });
+})();
+</script>
 `;
 
 function serveDashboard(req: IncomingMessage, pathname: string, res: ServerResponse): boolean {
@@ -357,11 +424,11 @@ function serveDashboard(req: IncomingMessage, pathname: string, res: ServerRespo
       ? injected.replace('<script type="module"', envScript)
       : injected.replace('</head>', `<script>window._env_ = ${JSON.stringify(envObj)};</script></head>`);
 
-    if (injected.includes('</body>')) {
-      injected = injected.replace('</body>', `${DASHBOARD_QUICK_NAV_SNIPPET}</body>`);
-    } else {
-      injected += DASHBOARD_QUICK_NAV_SNIPPET;
+    let footerSnippet = DASHBOARD_QUICK_NAV_SNIPPET;
+    if (isAcdeRuntimeRequest(req)) {
+      footerSnippet += `\n${ACDE_ACTIONS_SCRIPT_TAG}\n`;
     }
+    injected = injectBeforeBodyClose(injected, footerSnippet);
 
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
@@ -504,9 +571,22 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       return;
     }
 
+    // 1b. Dopame OS Agent Action Bridge (/api/actions/:name)
+    if ((method === 'POST' || method === 'GET') && pathname.startsWith('/api/actions/')) {
+      const actionName = decodeURIComponent(pathname.slice('/api/actions/'.length)).replace(/\/+$/, '');
+      const body = method === 'POST' ? await readJsonBody(req) : {};
+      const result = await handleActionBridge(actionName, req, body, {
+        getApiPort: () => orchestrator.getApiPort(),
+        isCoreReady: () => orchestrator.isCoreReady(),
+        buildStatusPayload: (refreshMongo) => buildStatusPayload(refreshMongo),
+      });
+      sendJson(res, result.statusCode, result.payload);
+      return;
+    }
+
     // 2. Always-reachable Setup & 5-Service Health UI at /_setup
     if (method === 'GET' && (pathname === '/_setup' || pathname === '/_setup/')) {
-      serveSetupPage(res);
+      serveSetupPage(req, res);
       return;
     }
     if (method === 'GET' && (pathname === '/_setup/styles.css' || pathname === '/src/styles.css')) {
@@ -526,7 +606,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
 
     // 2b. Always-reachable Inbox Playground at /_playground
     if (method === 'GET' && (pathname === '/_playground' || pathname.startsWith('/_playground/'))) {
-      if (servePlayground(pathname, res)) {
+      if (servePlayground(req, pathname, res)) {
         return;
       }
       sendJson(res, 404, {
@@ -571,7 +651,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
           return;
         }
       } else {
-        serveSetupPage(res);
+        serveSetupPage(req, res);
         return;
       }
     }

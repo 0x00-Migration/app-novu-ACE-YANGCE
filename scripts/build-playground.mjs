@@ -72,6 +72,10 @@ function main() {
 
   fs.copyFileSync(path.join(PLAYGROUND_SRC, 'index.html'), path.join(OUT_DIR, 'index.html'));
   fs.copyFileSync(path.join(PLAYGROUND_SRC, 'styles.css'), path.join(OUT_DIR, 'playground.css'));
+  const actionsSrc = path.join(PROJECT_ROOT, 'src', 'acde-actions.js');
+  if (fs.existsSync(actionsSrc)) {
+    fs.copyFileSync(actionsSrc, path.join(OUT_DIR, 'acde-actions.js'));
+  }
 
   const stat = fs.statSync(outJs);
   console.log(`=== Playground bundled cleanly: ${(stat.size / 1024).toFixed(1)} KB ===`);
