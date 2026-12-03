@@ -20,6 +20,7 @@ export interface NovuServiceStatus {
   pid?: number;
   startedAt?: string;
   readyMs?: number;
+  probeLatencyMs?: number;
   error?: string;
   recentLogs?: string[];
 }
@@ -248,7 +249,7 @@ export class NovuOrchestrator {
       startedAt: p.startedAt,
       readyMs: p.readyMs,
       error: p.error,
-      recentLogs: p.logs.slice(-8),
+      recentLogs: p.logs.slice(-12),
     });
 
     return {
@@ -261,21 +262,27 @@ export class NovuOrchestrator {
   async liveHealthCheck(): Promise<Record<NovuServiceKey, NovuServiceStatus>> {
     const statuses = this.getStatuses();
     if (statuses.api.ok && statuses.api.port) {
+      const t0 = Date.now();
       const res = await httpProbe(statuses.api.port, '/v1/health-check', 1000);
+      statuses.api.probeLatencyMs = Date.now() - t0;
       if (!res || res.statusCode !== 200) {
         statuses.api.ok = false;
         statuses.api.error = `Health check failed (${res ? `HTTP ${res.statusCode}` : 'no response'})`;
       }
     }
     if (statuses.worker.ok && statuses.worker.port) {
+      const t0 = Date.now();
       const ok = await tcpProbe(statuses.worker.port, 800);
+      statuses.worker.probeLatencyMs = Date.now() - t0;
       if (!ok) {
         statuses.worker.ok = false;
         statuses.worker.error = 'Worker port unreachable';
       }
     }
     if (statuses.ws.ok && statuses.ws.port) {
+      const t0 = Date.now();
       const res = await httpProbe(statuses.ws.port, '/socket.io/?EIO=4&transport=polling', 1000);
+      statuses.ws.probeLatencyMs = Date.now() - t0;
       if (!res || res.statusCode !== 200 || !res.body.includes('"sid"')) {
         statuses.ws.ok = false;
         statuses.ws.error = `Socket.IO handshake failed (${res ? `HTTP ${res.statusCode}` : 'no response'})`;

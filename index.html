@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light" />
     <title>Novu — Dopame OS 五服务健康监控与基础设施引导</title>
+    <link rel="icon" href="data:," />
     <link rel="stylesheet" href="./src/styles.css" />
   </head>
   <body>
@@ -68,14 +69,29 @@
               <h2 id="services-grid-title">五项核心服务实时健康状态</h2>
               <p class="card-sub">所有子服务均动态分配 127.0.0.1 独立空闲端口，由总控网关统一同源反代（/v1、/v2、/socket.io）</p>
             </div>
-            <button
-              id="btn-restart-novu"
-              type="button"
-              class="btn btn-secondary btn-sm hidden"
-              aria-label="重新拉起 Novu API、Worker 与 WebSocket 三服务"
-            >
-              重启三后端
-            </button>
+            <div class="service-toolbar-actions">
+              <span id="last-checked-display" class="last-checked-text" role="status" aria-live="polite">
+                最近探测：—
+              </span>
+              <button
+                id="btn-auto-refresh"
+                type="button"
+                role="switch"
+                aria-checked="true"
+                class="btn btn-secondary btn-sm switch-btn switch-on"
+                aria-label="切换五服务健康状态自动刷新开关（每5秒）"
+              >
+                自动刷新 (5s)：开启
+              </button>
+              <button
+                id="btn-restart-novu"
+                type="button"
+                class="btn btn-secondary btn-sm hidden"
+                aria-label="重新拉起 Novu API、Worker 与 WebSocket 三服务"
+              >
+                重启三后端
+              </button>
+            </div>
           </div>
 
           <div class="service-grid" role="list" aria-label="五项服务状态列表">
@@ -123,6 +139,48 @@
               <p id="svc-ws-detail" class="svc-detail">Socket.IO 同源反代 /socket.io/*</p>
               <p id="svc-ws-meta" class="svc-meta">—</p>
             </article>
+          </div>
+
+          <div id="service-logs-section" class="logs-panel" aria-labelledby="logs-panel-title">
+            <div class="logs-header">
+              <h3 id="logs-panel-title">三后端最近运行日志摘要</h3>
+              <div class="logs-tabs" role="tablist" aria-label="选择要查看运行日志的 Novu 子服务">
+                <button
+                  type="button"
+                  role="tab"
+                  id="log-tab-api"
+                  data-log-service="api"
+                  aria-selected="true"
+                  aria-controls="service-log-output"
+                  class="btn btn-chip log-tab-active"
+                >
+                  Novu API
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="log-tab-worker"
+                  data-log-service="worker"
+                  aria-selected="false"
+                  aria-controls="service-log-output"
+                  class="btn btn-chip"
+                >
+                  Novu Worker
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="log-tab-ws"
+                  data-log-service="ws"
+                  aria-selected="false"
+                  aria-controls="service-log-output"
+                  class="btn btn-chip"
+                >
+                  Novu WebSocket
+                </button>
+              </div>
+            </div>
+            <pre id="service-log-output" class="logs-output" role="tabpanel" aria-live="off">等待服务启动日志...</pre>
           </div>
         </section>
 

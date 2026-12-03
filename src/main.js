@@ -13,6 +13,9 @@ const els = {
   btnOpenDashboard: document.getElementById('btn-open-dashboard'),
   btnOpenPlayground: document.getElementById('btn-open-playground'),
   btnRefresh: document.getElementById('btn-refresh'),
+  btnAutoRefresh: document.getElementById('btn-auto-refresh'),
+  lastCheckedDisplay: document.getElementById('last-checked-display'),
+  serviceLogOutput: document.getElementById('service-log-output'),
   btnRestartNovu: document.getElementById('btn-restart-novu'),
   heroBanner: document.getElementById('hero-banner'),
   heroTitle: document.getElementById('hero-title'),
@@ -65,6 +68,22 @@ const els = {
 
 let userEditedInput = false;
 let pollTimer = null;
+let autoRefreshEnabled = true;
+let activeLogService = 'api';
+let latestServicesPayload = {};
+
+function renderActiveLogs() {
+  if (!els.serviceLogOutput) return;
+  const svc = latestServicesPayload[activeLogService];
+  const lines = Array.isArray(svc?.recentLogs) ? svc.recentLogs : [];
+  if (lines.length === 0) {
+    els.serviceLogOutput.textContent = svc?.ok
+      ? `[${activeLogService}] 运行正常（127.0.0.1:${svc.port} · PID ${svc.pid ?? '—'}），暂无新增日志输出。`
+      : `[${activeLogService}] 暂无运行日志（当前状态：${svc?.state || 'stopped'}）。`;
+    return;
+  }
+  els.serviceLogOutput.textContent = lines.join('\n');
+}
 
 function setPill(el, kind, text) {
   el.className = `status-pill status-${kind}`;
@@ -90,8 +109,9 @@ function renderServiceTile(tile, badgeEl, detailEl, metaEl, svc, labelText) {
   if (svc.ok) {
     tile.className = 'svc-tile svc-ok';
     setPill(badgeEl, 'ok', '运行中');
-    detailEl.textContent = `${labelText}已就绪`;
-    metaEl.textContent = `127.0.0.1:${svc.port} · PID ${svc.pid ?? '—'}${svc.readyMs != null ? ` · ${svc.readyMs}ms` : ''}`;
+    const probeText = svc.probeLatencyMs != null ? ` · 探测 ${svc.probeLatencyMs}ms` : '';
+    detailEl.textContent = `${labelText}已就绪${probeText}`;
+    metaEl.textContent = `127.0.0.1:${svc.port} · PID ${svc.pid ?? '—'}${svc.readyMs != null ? ` · 启动 ${svc.readyMs}ms` : ''}`;
   } else if (svc.state === 'starting') {
     tile.className = 'svc-tile svc-starting';
     setPill(badgeEl, 'loading', '启动中');
@@ -119,19 +139,30 @@ function renderStatus(data) {
   const allReady = Boolean(data.novuReady);
   const isStarting = Boolean(data.novuStarting);
 
-  // If user is at `/` (not `/_setup`) and all 5 services just became ready, enter Novu Dashboard automatically!
-  if (!isExplicitSetupRoute && allReady) {
+  // Outside acde.local, auto-enter Novu Dashboard once all 5 services become ready.
+  // Inside Dopame OS (acde.local), keep the page alive without forcing a full top-level reload
+  // that would cycle the backend process; show prominent Ready buttons & keep acde:actions registered.
+  const isAcdeHost = window.location.hostname === 'acde.local';
+  if (!isExplicitSetupRoute && !isAcdeHost && allReady) {
     window.location.replace('/');
     return;
   }
 
-  // Schedule auto-poll while Novu services are booting
+  // Schedule auto-poll while Novu services are booting or when 5s live monitor is enabled on /_setup
   if (pollTimer) {
     clearTimeout(pollTimer);
     pollTimer = null;
   }
   if (mongoOk && !allReady && isStarting) {
     pollTimer = setTimeout(() => void fetchStatus(false), 1200);
+  } else if (isExplicitSetupRoute && autoRefreshEnabled) {
+    pollTimer = setTimeout(() => void fetchStatus(false), 5000);
+  }
+
+  latestServicesPayload = services;
+  renderActiveLogs();
+  if (els.lastCheckedDisplay && data.checkedAt) {
+    els.lastCheckedDisplay.textContent = `最近探测：${new Date(data.checkedAt).toLocaleTimeString()}`;
   }
 
   // Top overall badge & buttons
@@ -385,5 +416,34 @@ els.btnRefresh.addEventListener('click', () => void fetchStatus(true));
 els.btnTestMongo.addEventListener('click', () => void testMongo());
 els.mongoForm.addEventListener('submit', (e) => void saveMongo(e));
 els.btnRestartNovu.addEventListener('click', () => void restartNovu());
+
+if (els.btnAutoRefresh) {
+  els.btnAutoRefresh.addEventListener('click', () => {
+    autoRefreshEnabled = !autoRefreshEnabled;
+    els.btnAutoRefresh.setAttribute('aria-checked', String(autoRefreshEnabled));
+    els.btnAutoRefresh.classList.toggle('switch-on', autoRefreshEnabled);
+    els.btnAutoRefresh.textContent = autoRefreshEnabled ? '自动刷新 (5s)：开启' : '自动刷新 (5s)：暂停';
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+    if (autoRefreshEnabled && isExplicitSetupRoute) {
+      pollTimer = setTimeout(() => void fetchStatus(false), 5000);
+    }
+  });
+}
+
+for (const tabBtn of document.querySelectorAll('[data-log-service]')) {
+  tabBtn.addEventListener('click', () => {
+    const svcKey = tabBtn.getAttribute('data-log-service') || 'api';
+    activeLogService = svcKey;
+    for (const other of document.querySelectorAll('[data-log-service]')) {
+      const selected = other === tabBtn;
+      other.setAttribute('aria-selected', String(selected));
+      other.classList.toggle('log-tab-active', selected);
+    }
+    renderActiveLogs();
+  });
+}
 
 void fetchStatus(false);
