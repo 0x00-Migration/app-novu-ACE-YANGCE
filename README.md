@@ -2,6 +2,8 @@
 
 将开源通知基础设施平台 **Novu 社区版（Community Edition `v3.21.0`）** 完整迁移至 Dopame OS 桌面应用生态（`acdev 1.2.3` + `Bun 1.4.5`），内置单入口同源网关、随包 Linux x86_64 Redis、纯 JS 鉴权栈、外置 MongoDB 无崩溃引导热配置、实时 `@novu/react <Inbox />` 多订阅者站内信测试台，以及面向 Dopame OS 总管 AI 的全链路语义可访问性（`+10`）与 5 项标准 `acde:actions` 声明调用接口（`+15`）。
 
+> 终审实测明细、合规扫描与效果图请直接查阅：[**终审验收与合规审计报告**](./docs/final-acceptance-report.md)
+
 ---
 
 ## 1. 原项目信息与许可证声明
