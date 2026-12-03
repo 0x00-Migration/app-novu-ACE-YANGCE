@@ -602,6 +602,11 @@ function main() {
       copyDirSync(srcDistDir, dstDistDir, { skipMaps: true });
       copyEnvTemplates(srcAppSrcDir, dstDistDir);
 
+      // Strip non-runtime source & e2e test directories copied by pnpm deploy (including api/e2e/enterprise)
+      for (const nonRuntimeDir of ['e2e', 'src', 'tests', '__tests__']) {
+        fs.rmSync(path.join(targetDir, nonRuntimeDir), { recursive: true, force: true });
+      }
+
       if (svc.key === 'api') {
         rewriteApiMetadata(dstDistDir);
       }
