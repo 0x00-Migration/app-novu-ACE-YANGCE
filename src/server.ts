@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -9,7 +10,9 @@ import {
   saveMongoUrlConfig,
   type MongoProbeResult,
 } from './services/mongo.ts';
+import { NovuOrchestrator, resolveNovuVendorDir } from './services/novu.ts';
 import { getAppDataDir, startEmbeddedRedis, type RedisHandle } from './services/redis.ts';
+import { getSecretsFilePath, loadOrCreateSecrets } from './services/secrets.ts';
 
 const THIS_DIR =
   typeof import.meta.dirname === 'string'
@@ -26,18 +29,70 @@ const MIME_TYPES: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.wasm': 'application/wasm',
 };
 
 let redisHandle: RedisHandle | null = null;
 let redisError: string | null = null;
 let lastMongoStatus: MongoProbeResult | null = null;
+let gatewayOrigin = process.env.FRONT_BASE_URL || (process.env.ACDE_APP_SOCKETS ? 'http://acde.local' : 'http://127.0.0.1:3000');
 let shuttingDown = false;
+
+const orchestrator = new NovuOrchestrator(resolveNovuVendorDir());
+
+function resolveSetupAssetPath(rel: string): string | null {
+  const candidates = [
+    path.resolve(PROJECT_ROOT, rel),
+    path.resolve(THIS_DIR, '..', rel),
+    path.resolve(THIS_DIR, rel),
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c) && fs.statSync(c).isFile()) {
+      return c;
+    }
+  }
+  return null;
+}
+
+function getRequestOrigin(req: IncomingMessage): string {
+  const protoHeader = req.headers['x-forwarded-proto'];
+  const proto = typeof protoHeader === 'string' && protoHeader ? protoHeader.split(',')[0]!.trim() : 'http';
+  const host = req.headers.host;
+  if (host) return `${proto}://${host}`;
+  return gatewayOrigin;
+}
+
+function startNovuIfReady(): void {
+  if (!lastMongoStatus?.ok || !redisHandle?.isRunning()) return;
+  const mongoUrl = lastMongoStatus.uri;
+  console.log(`[novu-backend] MongoDB & Redis ready — launching Novu api/worker/ws...`);
+  void orchestrator.triggerStart({
+    mongoUrl,
+    redisHost: redisHandle.host,
+    redisPort: redisHandle.port,
+    frontBaseUrl: gatewayOrigin,
+    appDataDir: getAppDataDir(),
+  });
+}
 
 async function initInfrastructure(): Promise<void> {
   const appDataDir = getAppDataDir();
   console.log(`[novu-backend] starting with ACDE_APP_DATA=${appDataDir}`);
 
+  // 1. Ensure secrets are generated & persisted
+  const secrets = loadOrCreateSecrets(appDataDir);
+  console.log(
+    `[novu-backend] secrets ready at ${getSecretsFilePath(appDataDir)} (STORE_ENCRYPTION_KEY len=${secrets.STORE_ENCRYPTION_KEY.length})`
+  );
+
+  // 2. Start embedded Redis
   try {
     redisHandle = await startEmbeddedRedis({ appDataDir });
     redisError = null;
@@ -50,7 +105,7 @@ async function initInfrastructure(): Promise<void> {
     console.error(`[novu-backend] embedded redis failed to start: ${redisError}`);
   }
 
-  // Probe MongoDB safely — never crash if external MongoDB is not running
+  // 3. Probe external MongoDB safely — never crash if unavailable
   try {
     lastMongoStatus = await resolveAndProbeMongo({ appDataDir, timeoutMs: 2500 });
     if (lastMongoStatus.ok) {
@@ -71,9 +126,14 @@ async function initInfrastructure(): Promise<void> {
 async function buildStatusPayload(refreshMongo = false) {
   const appDataDir = getAppDataDir();
   const configFilePath = getConfigFilePath(appDataDir);
+  const secretsFilePath = getSecretsFilePath(appDataDir);
 
   if (refreshMongo || !lastMongoStatus) {
+    const prevOk = Boolean(lastMongoStatus?.ok);
     lastMongoStatus = await resolveAndProbeMongo({ appDataDir, timeoutMs: 2500 });
+    if (!prevOk && lastMongoStatus.ok && !orchestrator.isCoreReady() && !orchestrator.isStarting()) {
+      startNovuIfReady();
+    }
   }
 
   let redisStatus: {
@@ -106,16 +166,29 @@ async function buildStatusPayload(refreshMongo = false) {
     };
   }
 
+  const services = await orchestrator.liveHealthCheck();
   const mongoOk = Boolean(lastMongoStatus?.ok);
+  const coreReady = Boolean(services.api.ok && services.worker.ok && services.ws.ok);
+  const allReady = mongoOk && redisStatus.ok && coreReady;
+
   return {
     app: 'novu',
-    phase: 'phase-1',
-    runtime: typeof (globalThis as any).Bun !== 'undefined' ? `bun/${(globalThis as any).Bun.version}` : `node/${process.version}`,
+    phase: 'phase-2',
+    runtime:
+      typeof (globalThis as any).Bun !== 'undefined'
+        ? `bun/${(globalThis as any).Bun.version}`
+        : `node/${process.version}`,
+    origin: gatewayOrigin,
     appDataDir,
     configFilePath,
+    secretsFilePath,
+    secretsReady: fs.existsSync(secretsFilePath),
     mongo: lastMongoStatus,
     redis: redisStatus,
-    novuReady: mongoOk && redisStatus.ok,
+    services,
+    infraReady: mongoOk && redisStatus.ok,
+    novuStarting: orchestrator.isStarting(),
+    novuReady: allReady,
     checkedAt: new Date().toISOString(),
   };
 }
@@ -147,22 +220,134 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
   return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
 }
 
-function tryServeStatic(pathname: string, res: ServerResponse): boolean {
-  const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-  const resolved = path.resolve(PROJECT_ROOT, rel);
-  if (!resolved.startsWith(PROJECT_ROOT)) return false;
+function serveFile(filePath: string, res: ServerResponse): void {
+  const ext = path.extname(filePath).toLowerCase();
+  res.writeHead(200, {
+    'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+    'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=3600',
+  });
+  fs.createReadStream(filePath).pipe(res);
+}
 
-  if (!fs.existsSync(resolved) || fs.statSync(resolved).isDirectory()) {
+function serveSetupPage(res: ServerResponse): void {
+  const htmlPath = resolveSetupAssetPath('index.html');
+  if (!htmlPath) {
+    sendJson(res, 500, { ok: false, error: 'Setup index.html not found' });
+    return;
+  }
+  const html = fs
+    .readFileSync(htmlPath, 'utf8')
+    .replace('./src/styles.css', '/_setup/styles.css')
+    .replace('./src/main.js', '/_setup/main.js');
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(html);
+}
+
+function serveDashboard(req: IncomingMessage, pathname: string, res: ServerResponse): boolean {
+  const dashboardDir = orchestrator.getDashboardDir();
+  if (!fs.existsSync(path.join(dashboardDir, 'index.html'))) {
     return false;
   }
 
-  const ext = path.extname(resolved).toLowerCase();
-  res.writeHead(200, {
-    'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-    'Cache-Control': 'no-store',
-  });
-  fs.createReadStream(resolved).pipe(res);
+  const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  let target = path.resolve(dashboardDir, rel);
+  if (!target.startsWith(dashboardDir)) return false;
+
+  if (!fs.existsSync(target) || fs.statSync(target).isDirectory()) {
+    // Do not SPA-fallback missing static asset paths like /assets/foo.js
+    if (pathname.startsWith('/assets/') || pathname.startsWith('/legacy/')) {
+      return false;
+    }
+    target = path.join(dashboardDir, 'index.html');
+  }
+
+  if (target.endsWith('index.html')) {
+    const origin = getRequestOrigin(req);
+    const rawHtml = fs.readFileSync(target, 'utf8');
+    const envObj = {
+      VITE_SELF_HOSTED: 'true',
+      VITE_IS_SELF_HOSTED: 'true',
+      VITE_NOVU_ENTERPRISE: 'false',
+      VITE_API_HOSTNAME: origin,
+      VITE_WEBSOCKET_HOSTNAME: origin,
+    };
+    const envScript = `<script>window._env_ = ${JSON.stringify(envObj)};</script>\n<script type="module"`;
+    const injected = rawHtml.includes('<script type="module"')
+      ? rawHtml.replace('<script type="module"', envScript)
+      : rawHtml.replace('</head>', `<script>window._env_ = ${JSON.stringify(envObj)};</script></head>`);
+
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end(injected);
+    return true;
+  }
+
+  serveFile(target, res);
   return true;
+}
+
+function proxyHttp(req: IncomingMessage, res: ServerResponse, targetPort: number): void {
+  const headers: Record<string, string | string[] | undefined> = { ...req.headers };
+  const originalHost = req.headers.host || 'acde.local';
+  headers['x-forwarded-host'] = originalHost;
+  headers['x-forwarded-proto'] = 'http';
+  headers.host = `127.0.0.1:${targetPort}`;
+
+  const proxyReq = http.request(
+    {
+      host: '127.0.0.1',
+      port: targetPort,
+      path: req.url || '/',
+      method: req.method || 'GET',
+      headers,
+    },
+    (proxyRes) => {
+      const respHeaders = { ...proxyRes.headers };
+      // Ensure same-origin cookies/redirects never leak internal loopback port
+      if (typeof respHeaders.location === 'string') {
+        respHeaders.location = respHeaders.location.replace(
+          new RegExp(`^https?://127\\.0\\.0\\.1:${targetPort}`),
+          getRequestOrigin(req)
+        );
+      }
+      res.writeHead(proxyRes.statusCode ?? 502, respHeaders);
+      proxyRes.pipe(res);
+    }
+  );
+
+  proxyReq.on('error', (err) => {
+    if (!res.headersSent) {
+      sendJson(res, 502, {
+        ok: false,
+        error: `Upstream proxy error (127.0.0.1:${targetPort}): ${err.message}`,
+      });
+    } else {
+      res.end();
+    }
+  });
+
+  req.pipe(proxyReq);
+}
+
+function isApiProxyPath(pathname: string): boolean {
+  return (
+    pathname === '/v1' ||
+    pathname.startsWith('/v1/') ||
+    pathname === '/v2' ||
+    pathname.startsWith('/v2/') ||
+    pathname.startsWith('/openapi') ||
+    pathname === '/api-json' ||
+    pathname.startsWith('/api-json/')
+  );
+}
+
+function isWsProxyPath(pathname: string): boolean {
+  return pathname === '/socket.io' || pathname.startsWith('/socket.io/');
 }
 
 async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -171,8 +356,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
   const pathname = parsedUrl.pathname;
 
   try {
+    // 1. Setup & Health Control APIs
     if (method === 'GET' && pathname === '/api/setup/status') {
-      const refresh = parsedUrl.searchParams.get('refresh') === '1' || parsedUrl.searchParams.get('refresh') === 'true';
+      const refresh =
+        parsedUrl.searchParams.get('refresh') === '1' || parsedUrl.searchParams.get('refresh') === 'true';
       const payload = await buildStatusPayload(refresh);
       sendJson(res, 200, payload);
       return;
@@ -212,23 +399,93 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       const appDataDir = getAppDataDir();
       saveMongoUrlConfig(probe.uri, appDataDir);
       lastMongoStatus = probe;
+
+      if (redisHandle?.isRunning()) {
+        startNovuIfReady();
+      }
+
       const status = await buildStatusPayload(false);
-      sendJson(res, 200, {
-        ok: true,
-        saved: true,
-        ...status,
-      });
+      sendJson(res, 200, { ok: true, saved: true, ...status });
       return;
     }
 
-    if (method === 'GET' && tryServeStatic(pathname, res)) {
+    if (method === 'POST' && pathname === '/api/setup/restart-novu') {
+      if (!lastMongoStatus?.ok || !redisHandle?.isRunning()) {
+        sendJson(res, 400, { ok: false, error: 'MongoDB 或内置 Redis 尚未就绪，无法启动 Novu 服务' });
+        return;
+      }
+      startNovuIfReady();
+      const status = await buildStatusPayload(false);
+      sendJson(res, 200, { ok: true, restarting: true, ...status });
       return;
+    }
+
+    // 2. Always-reachable Setup & 5-Service Health UI at /_setup
+    if (method === 'GET' && (pathname === '/_setup' || pathname === '/_setup/')) {
+      serveSetupPage(res);
+      return;
+    }
+    if (method === 'GET' && (pathname === '/_setup/styles.css' || pathname === '/src/styles.css')) {
+      const p = resolveSetupAssetPath('src/styles.css');
+      if (p) {
+        serveFile(p, res);
+        return;
+      }
+    }
+    if (method === 'GET' && (pathname === '/_setup/main.js' || pathname === '/src/main.js')) {
+      const p = resolveSetupAssetPath('src/main.js');
+      if (p) {
+        serveFile(p, res);
+        return;
+      }
+    }
+
+    // 3. Same-origin reverse proxy -> @novu/api-service (/v1/*, /v2/*, /openapi*)
+    if (isApiProxyPath(pathname)) {
+      const apiPort = orchestrator.getApiPort();
+      if (!apiPort) {
+        sendJson(res, 503, {
+          ok: false,
+          error: 'Novu API service is starting or waiting for MongoDB',
+        });
+        return;
+      }
+      proxyHttp(req, res, apiPort);
+      return;
+    }
+
+    // 4. Same-origin reverse proxy -> @novu/ws (/socket.io/* HTTP long-polling)
+    if (isWsProxyPath(pathname)) {
+      const wsPort = orchestrator.getWsPort();
+      if (!wsPort) {
+        sendJson(res, 503, {
+          ok: false,
+          error: 'Novu WebSocket service is starting or waiting for MongoDB',
+        });
+        return;
+      }
+      proxyHttp(req, res, wsPort);
+      return;
+    }
+
+    // 5. Same-origin Community Dashboard when all core services are ready; otherwise Setup / Boot Progress UI
+    if (method === 'GET') {
+      if (lastMongoStatus?.ok && orchestrator.isCoreReady()) {
+        if (serveDashboard(req, pathname, res)) {
+          return;
+        }
+      } else {
+        serveSetupPage(res);
+        return;
+      }
     }
 
     sendJson(res, 404, { ok: false, error: `Not found: ${method} ${pathname}` });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    sendJson(res, 500, { ok: false, error: message });
+    if (!res.headersSent) {
+      sendJson(res, 500, { ok: false, error: message });
+    }
   }
 }
 
@@ -236,26 +493,71 @@ const server = http.createServer((req, res) => {
   void handleRequest(req, res);
 });
 
+// Transparent WebSocket Upgrade proxy for /socket.io/* -> @novu/ws
+server.on('upgrade', (req, clientSocket, head) => {
+  const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
+  const wsPort = orchestrator.getWsPort();
+  if (!isWsProxyPath(parsedUrl.pathname) || !wsPort) {
+    clientSocket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+    clientSocket.destroy();
+    return;
+  }
+
+  const upstream = net.createConnection({ host: '127.0.0.1', port: wsPort }, () => {
+    const headerLines: string[] = [`${req.method || 'GET'} ${req.url || '/'} HTTP/${req.httpVersion}`];
+    const rawHeaders = req.rawHeaders || [];
+    for (let i = 0; i < rawHeaders.length; i += 2) {
+      const name = rawHeaders[i]!;
+      const value = rawHeaders[i + 1] ?? '';
+      if (name.toLowerCase() === 'host') {
+        headerLines.push(`Host: 127.0.0.1:${wsPort}`);
+      } else {
+        headerLines.push(`${name}: ${value}`);
+      }
+    }
+    headerLines.push('', '');
+    upstream.write(headerLines.join('\r\n'));
+    if (head && head.length > 0) {
+      upstream.write(head);
+    }
+    upstream.pipe(clientSocket);
+    clientSocket.pipe(upstream);
+  });
+
+  upstream.on('error', () => {
+    try {
+      clientSocket.write('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+    } catch {
+      // ignore
+    }
+    clientSocket.destroy();
+  });
+
+  clientSocket.on('error', () => {
+    upstream.destroy();
+  });
+});
+
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.log(`[novu-backend] received ${signal}, shutting down...`);
+  console.log(`[novu-backend] received ${signal}, shutting down ordered services (ws -> worker -> api -> redis)...`);
 
   const forceTimer = setTimeout(() => {
     process.exit(0);
-  }, 2000);
+  }, 2400);
   forceTimer.unref();
 
-  await new Promise<void>((resolve) => {
-    server.close(() => resolve());
-  });
-
-  if (redisHandle) {
-    await redisHandle.stop();
+  try {
+    server.close();
+    await orchestrator.stopAll(600);
+    if (redisHandle) {
+      await redisHandle.stop();
+    }
+  } finally {
+    clearTimeout(forceTimer);
+    process.exit(0);
   }
-
-  clearTimeout(forceTimer);
-  process.exit(0);
 }
 
 process.on('SIGTERM', () => void shutdown('SIGTERM'));
@@ -264,8 +566,6 @@ process.on('SIGINT', () => void shutdown('SIGINT'));
 async function main(): Promise<void> {
   await initInfrastructure();
 
-  // In Dopame OS, ACDE_APP_SOCKETS is set and acde-listen.js rewrites listen(PORT) to a unix socket.
-  // Outside Dopame OS (local self-test), bind 127.0.0.1 on a dynamic free port (0) unless PORT is explicitly provided.
   const listenPort = process.env.PORT
     ? Number.parseInt(process.env.PORT, 10)
     : process.env.ACDE_APP_SOCKETS
@@ -275,7 +575,11 @@ async function main(): Promise<void> {
   server.listen(listenPort, '127.0.0.1', () => {
     const addr = server.address();
     const port = addr && typeof addr !== 'string' ? addr.port : listenPort;
+    gatewayOrigin =
+      process.env.FRONT_BASE_URL ||
+      (process.env.ACDE_APP_SOCKETS ? 'http://acde.local' : `http://127.0.0.1:${port}`);
     console.log(`NOVU_GATEWAY_READY:http://127.0.0.1:${port}`);
+    startNovuIfReady();
   });
 }
 

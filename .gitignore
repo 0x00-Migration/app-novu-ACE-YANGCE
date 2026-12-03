@@ -1,8 +1,9 @@
 node_modules/
 .acde/
 
-# Upstream Novu source checkout (reproduced via patches/ during migration)
+# Upstream Novu source checkout & bundled production runtime (reproduced via scripts/bundle-novu.mjs)
 upstream/
+vendor/novu/
 
 # Local OS / editor artifacts
 .DS_Store

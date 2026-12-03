@@ -4,13 +4,18 @@
   "id": "novu",
   "label": "Novu",
   "icon": "internet-mail",
-  "entry": "index.html",
-  "size": [1200, 820],
+  "entry": "/",
+  "public": "vendor/novu/dashboard",
+  "size": [1280, 860],
   "backend": {
     "entry": "src/server.ts",
     "port": 3000,
     "files": [
-      "vendor/redis/linux-x86_64/redis-server"
+      "index.html",
+      "src/styles.css",
+      "src/main.js",
+      "vendor/redis/linux-x86_64/redis-server",
+      "vendor/novu"
     ]
   },
   "capabilities": {},
