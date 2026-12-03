@@ -23,7 +23,10 @@ const PATCHES_DIR = path.join(PROJECT_ROOT, 'patches');
 
 const UPSTREAM_REPO = process.env.NOVU_UPSTREAM_REPO || 'https://github.com/novuhq/novu.git';
 const UPSTREAM_TAG = 'v3.21.0';
-const EXPECTED_COMMIT = '236317c4a479f270449ff77b3b20b1b283f5e624';
+const EXPECTED_COMMITS = new Set([
+  'e5d50580db82023e2e90b5bf46eacf6e08ccaf91', // novuhq/novu v3.21.0 tag commit
+  '236317c4a479f270449ff77b3b20b1b283f5e624', // local v3.21.0 import mirror
+]);
 
 function run(cmd, args, cwd, extraEnv = {}) {
   console.log(`$ (${path.relative(PROJECT_ROOT, cwd) || '.'}) ${cmd} ${args.join(' ')}`);
@@ -53,8 +56,10 @@ function prepareCleanUpstream() {
 
   const actualCommit = capture('git', ['rev-parse', 'HEAD'], UPSTREAM_DIR);
   console.log(`Cloned upstream commit: ${actualCommit}`);
-  if (actualCommit !== EXPECTED_COMMIT) {
-    throw new Error(`Expected Novu ${UPSTREAM_TAG} commit ${EXPECTED_COMMIT}, got ${actualCommit}`);
+  if (!EXPECTED_COMMITS.has(actualCommit)) {
+    throw new Error(
+      `Expected Novu ${UPSTREAM_TAG} commit (${[...EXPECTED_COMMITS].join(' or ')}), got ${actualCommit}`
+    );
   }
 
   console.log('=== Stripping upstream/.git and upstream/enterprise ===');
