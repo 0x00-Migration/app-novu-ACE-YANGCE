@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  ACDEV_VERSION: 1.2.3
+  ACDEV_VERSION: 1.2.3-ces.7
   NODE_VERSION: 22.23.5
   PNPM_VERSION: 11.28.2
   npm_config_manage_package_manager_versions: "false"
@@ -52,7 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           command -v zstd >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq zstd)
-          BASE="https://pkgs.dopame.ai/acdev/${ACDEV_VERSION}"
+          BASE="https://dl.0x00.community/ces/acdev/ces-7"
           TMPD="$(mktemp -d)"
           trap 'rm -rf "$TMPD"' EXIT
           curl -fsSL "$BASE/SHA256SUMS" -o "$TMPD/SHA256SUMS"
