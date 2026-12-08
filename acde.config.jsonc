@@ -7,6 +7,7 @@
   "entry": "/",
   "public": "vendor/novu/dashboard",
   "size": [1280, 860],
+  "heapMb": 640,
   "backend": {
     "entry": "src/server.ts",
     "port": 3000,
